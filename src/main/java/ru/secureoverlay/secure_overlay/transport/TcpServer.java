@@ -8,8 +8,7 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+
 
 import ru.secureoverlay.secure_overlay.tunnel.TunnelService;
 import ru.secureoverlay.secure_overlay.tunnel.TunnelStateStore;
@@ -24,7 +23,15 @@ public class TcpServer {
     private final RoutingTable routingTable;
     private final DhtStore store;
 
-    private final ExecutorService executor = Executors.newFixedThreadPool(4);
+    private static final int WORKER_THREADS = 4;
+
+    private static final int CONNECTION_QUEUE_CAPACITY = 64;
+
+
+    private final BoundedExecutor executor = new BoundedExecutor(
+                    WORKER_THREADS,
+                    CONNECTION_QUEUE_CAPACITY
+            );
 
     private volatile boolean running;
 
@@ -74,14 +81,11 @@ public class TcpServer {
 
         this.port = port;
 
-        this.routingTable =
-                routingTable;
+        this.routingTable = routingTable;
 
-        this.store =
-                new DhtStore();
+        this.store = new DhtStore();
 
-        this.serverSocketFactory =
-                serverSocketFactory;
+        this.serverSocketFactory = serverSocketFactory;
     }
 
 
@@ -96,9 +100,7 @@ public class TcpServer {
 
         try {
 
-            serverSocket =
-                    serverSocketFactory
-                            .createServerSocket(
+            serverSocket = serverSocketFactory.createServerSocket(
                                     port
                             );
 
@@ -111,11 +113,7 @@ public class TcpServer {
                         }
                 );
 
-                /*
-                 * Вот здесь включается mutual TLS:
-                 * сервер ОБЯЗАТЕЛЬНО требует
-                 * клиентский сертификат.
-                 */
+
                 sslServerSocket.setNeedClientAuth(
                         true
                 );
@@ -125,19 +123,15 @@ public class TcpServer {
 
 
 
-            System.out.println(
-                    "[SERVER] Waiting for connections..."
-            );
+            System.out.println("[SERVER] Waiting for connections...");
 
             while (running) {
 
                 try {
 
-                    Socket clientSocket =
-                            serverSocket.accept();
+                    Socket clientSocket = serverSocket.accept();
 
-                    System.out.println(
-                            "[SERVER] Accepted connection from "
+                    System.out.println("[SERVER] Accepted connection from "
                                     + clientSocket.getRemoteSocketAddress()
                     );
 
@@ -148,24 +142,47 @@ public class TcpServer {
                                     3
                             );
 
-                    TunnelRpcClient tunnelRpcClient =
-                            new TunnelRpcClient();
+                    TunnelRpcClient tunnelRpcClient = new TunnelRpcClient();
 
-                    TunnelService tunnelService =
-                            new TunnelService(
+                    TunnelService tunnelService =new TunnelService(
                                     tunnelRpcClient,
                                     tunnelStateStore
                             );
 
-                    executor.submit(
+                    ConnectionHandler handler =
                             new ConnectionHandler(
                                     clientSocket,
                                     routingTable,
                                     storageService,
                                     replayGuard,
                                     tunnelService
-                            )
-                    );
+                            );
+
+
+                    boolean accepted =
+                            executor.tryExecute(
+                                    handler
+                            );
+
+
+                    if (!accepted) {
+
+                        System.err.println(
+                                "[SERVER] Connection rejected: "
+                                        + "worker queue is full"
+                        );
+
+                        try {
+                            clientSocket.close();
+                        } catch (IOException closeError) {
+
+                            System.err.println(
+                                    "[SERVER] Failed to close "
+                                            + "rejected connection: "
+                                            + closeError.getMessage()
+                            );
+                        }
+                    }
 
 
 
@@ -200,8 +217,7 @@ public class TcpServer {
 
         running = false;
 
-        if (serverSocket != null
-                && !serverSocket.isClosed()) {
+        if (serverSocket != null && !serverSocket.isClosed()) {
 
             try {
                 serverSocket.close();
@@ -214,7 +230,7 @@ public class TcpServer {
             }
         }
 
-        executor.shutdown();
+        executor.close();
 
         System.out.println("[SERVER] Stopped");
     }
