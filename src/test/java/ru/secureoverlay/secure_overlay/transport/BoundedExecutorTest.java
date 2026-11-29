@@ -10,21 +10,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class BoundedExecutorTest {
 
     @Test
-    void shouldRejectWhenWorkersAndQueueAreFull()
-            throws Exception {
+    void shouldRejectWhenWorkersAndQueueAreFull() throws Exception {
 
-        BoundedExecutor executor =
-                new BoundedExecutor(
+        BoundedExecutor executor = new BoundedExecutor(
                         2,
                         2
                 );
 
 
-        CountDownLatch started =
-                new CountDownLatch(2);
+        CountDownLatch started = new CountDownLatch(2);
 
-        CountDownLatch release =
-                new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
 
 
         Runnable blockingTask = () -> {
@@ -67,10 +63,7 @@ class BoundedExecutorTest {
         );
 
 
-        /*
-         * Два worker заняты.
-         * Следующие две задачи занимают очередь.
-         */
+
 
         assertTrue(
                 executor.tryExecute(
@@ -93,13 +86,7 @@ class BoundedExecutorTest {
         );
 
 
-        /*
-         * Workers заняты,
-         * очередь заполнена.
-         *
-         * Пятая задача должна быть
-         * отклонена без исключения наружу.
-         */
+
 
         assertFalse(
                 executor.tryExecute(
@@ -109,10 +96,7 @@ class BoundedExecutorTest {
         );
 
 
-        /*
-         * Сам executor при этом
-         * остаётся жив.
-         */
+
 
         assertFalse(
                 executor.isShutdown()
