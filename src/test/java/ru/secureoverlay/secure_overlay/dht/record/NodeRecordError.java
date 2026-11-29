@@ -1,0 +1,40 @@
+package ru.secureoverlay.secure_overlay.dht.record;
+
+public enum NodeRecordError {
+
+    NONE,
+
+    NULL_RECORD,
+
+    INVALID_NODE_ID,
+
+    INVALID_PUBLIC_KEY,
+
+    NODE_ID_PUBLIC_KEY_MISMATCH,
+
+    REQUESTED_KEY_MISMATCH,
+
+    EMPTY_ADDRESSES,
+
+    TOO_MANY_ADDRESSES,
+
+    INVALID_ADDRESS,
+
+    INVALID_SEQUENCE_NUMBER,
+
+    INVALID_TIME_RANGE,
+
+    TTL_TOO_SHORT,
+
+    TTL_TOO_LONG,
+
+    NOT_YET_VALID,
+
+    EXPIRED,
+
+    INVALID_SIGNATURE,
+
+    RECORD_TOO_LARGE,
+
+    ROLLBACK
+}
