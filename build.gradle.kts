@@ -60,4 +60,21 @@ tasks.register<JavaExec>("runTunnelExperiment") {
 	mainClass.set(
 		"ru.secureoverlay.secure_overlay.experiment.TunnelExperimentRunner"
 	)
+
+
+}
+
+tasks.register<JavaExec>("runSerializationBenchmark") {
+
+	group = "application"
+
+	description =
+		"Compare JSON and binary serialization on identical protocol messages"
+
+	classpath =
+		sourceSets["main"].runtimeClasspath
+
+	mainClass.set(
+		"ru.secureoverlay.secure_overlay.experiment.SerializationBenchmarkRunner"
+	)
 }
