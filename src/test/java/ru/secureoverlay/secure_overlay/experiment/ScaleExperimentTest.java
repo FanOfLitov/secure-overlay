@@ -60,4 +60,77 @@ class ScaleExperimentTest {
                 successful > 0
         );
     }
+
+    @Test
+    void ringAndStarMustUseExactlySameDhtParameters() {
+
+        ExperimentConfig config =
+                ExperimentConfig.standard();
+
+
+        ExperimentCluster ring =
+                new ExperimentCluster(
+                        config,
+                        13_000,
+                        ExperimentTopology.RING
+                );
+
+
+        ExperimentCluster star =
+                new ExperimentCluster(
+                        config,
+                        14_000,
+                        ExperimentTopology.STAR
+                );
+
+
+        assertEquals(
+                ring.config(),
+                star.config()
+        );
+
+
+        assertEquals(
+                config.bucketCapacity(),
+                ring.get(0)
+                        .routingTable()
+                        .getBucket(0)
+                        .capacity()
+        );
+
+
+        assertEquals(
+                config.bucketCapacity(),
+                star.get(0)
+                        .routingTable()
+                        .getBucket(0)
+                        .capacity()
+        );
+
+
+        assertEquals(
+                config.alpha(),
+                ring.get(0).alpha()
+        );
+
+
+        assertEquals(
+                config.alpha(),
+                star.get(0).alpha()
+        );
+
+
+        assertEquals(
+                config.resultLimit(),
+                ring.get(0)
+                        .resultLimit()
+        );
+
+
+        assertEquals(
+                config.resultLimit(),
+                star.get(0)
+                        .resultLimit()
+        );
+    }
 }

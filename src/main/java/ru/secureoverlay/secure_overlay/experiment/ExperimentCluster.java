@@ -6,65 +6,104 @@ import java.util.List;
 public class ExperimentCluster
         implements AutoCloseable {
 
-    private final List<ExperimentNode> nodes = new ArrayList<>();
-
+    private final List<ExperimentNode> nodes =
+            new ArrayList<>();
 
     private final ExperimentTopology topology;
 
+    private final ExperimentConfig config;
+
 
     public ExperimentCluster(
-            int nodeCount,
+            ExperimentConfig config,
             int basePort,
             ExperimentTopology topology
     ) {
 
-        if (nodeCount < 5) {
-
+        if (config == null) {
             throw new IllegalArgumentException(
-                    "Experiment requires at least 5 nodes"
+                    "Experiment config must not be null"
+            );
+        }
+
+        if (topology == null) {
+            throw new IllegalArgumentException(
+                    "Topology must not be null"
             );
         }
 
 
-        this.topology = topology;
+        this.config =
+                config;
+
+        this.topology =
+                topology;
 
 
         for (int i = 0;
-             i < nodeCount;
+             i < config.nodeCount();
              i++) {
-
-
-            int bucketCapacity =
-                    topology
-                            == ExperimentTopology.RING
-                            ? 3
-                            : nodeCount;
-
 
             nodes.add(
                     new ExperimentNode(
                             i,
-                            ExperimentNodeIds
-                                    .forIndex(i),
+                            ExperimentNodeIds.forIndex(
+                                    i
+                            ),
                             basePort + i,
-                            bucketCapacity
+
+                            /*
+                             * ОДИНАКОВЫЙ K
+                             * для RING и STAR.
+                             */
+                            config.bucketCapacity(),
+
+                            config.alpha(),
+
+                            config.resultLimit()
                     )
             );
         }
     }
 
 
+    /*
+     * Backward-compatible constructor.
+     */
+    public ExperimentCluster(
+            int nodeCount,
+            int basePort,
+            ExperimentTopology topology
+    ) {
+
+        this(
+                new ExperimentConfig(
+                        nodeCount,
+                        3,
+                        3,
+                        3,
+                        30,
+                        700,
+                        300
+                ),
+                basePort,
+                topology
+        );
+    }
+
+
     public void start()
             throws InterruptedException {
 
-        for (ExperimentNode node : nodes) {
+        for (ExperimentNode node :
+                nodes) {
 
             node.start();
         }
 
 
         Thread.sleep(
-                700
+                config.startupWaitMs()
         );
 
 
@@ -93,9 +132,6 @@ public class ExperimentCluster
                     nodes.get(i);
 
 
-            /*
-             * predecessor
-             */
             ExperimentNode previous =
                     nodes.get(
                             (i - 1 + count)
@@ -103,15 +139,11 @@ public class ExperimentCluster
                     );
 
 
-            /*
-             * successor
-             */
             ExperimentNode next =
                     nodes.get(
                             (i + 1)
                                     % count
                     );
-
 
 
             ExperimentNode opposite =
@@ -172,8 +204,15 @@ public class ExperimentCluster
     }
 
 
-    public List<ExperimentNode>
-    aliveNodes() {
+    public List<ExperimentNode> nodes() {
+
+        return List.copyOf(
+                nodes
+        );
+    }
+
+
+    public List<ExperimentNode> aliveNodes() {
 
         return nodes.stream()
                 .filter(
@@ -189,19 +228,33 @@ public class ExperimentCluster
     }
 
 
+    public ExperimentConfig config() {
+
+        return config;
+    }
+
+
+    public ExperimentTopology topology() {
+
+        return topology;
+    }
+
+
     public void stopNode(
             int index
     ) {
 
-        nodes.get(index)
-                .stop();
+        nodes.get(
+                index
+        ).stop();
     }
 
 
     @Override
     public void close() {
 
-        for (ExperimentNode node : nodes) {
+        for (ExperimentNode node :
+                nodes) {
 
             node.stop();
         }

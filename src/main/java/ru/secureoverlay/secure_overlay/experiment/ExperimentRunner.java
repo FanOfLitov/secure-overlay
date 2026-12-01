@@ -1,5 +1,7 @@
 package ru.secureoverlay.secure_overlay.experiment;
 
+import ru.secureoverlay.secure_overlay.dht.Contact;
+import ru.secureoverlay.secure_overlay.dht.KBucket;
 import ru.secureoverlay.secure_overlay.dht.lookup.NodeLookupResult;
 
 import java.nio.file.Path;
@@ -9,14 +11,54 @@ import java.util.Random;
 
 public class ExperimentRunner {
 
-    private static final int NODE_COUNT =
-            12;
-
-    private static final int LOOKUPS =
-            30;
+    private static final double
+            REQUIRED_NON_DEGENERATE_RATIO =
+            0.80;
 
 
+    private final ExperimentConfig config;
+
+
+    public ExperimentRunner() {
+
+        this(
+                ExperimentConfig.standard()
+        );
+    }
+
+
+    public ExperimentRunner(
+            ExperimentConfig config
+    ) {
+
+        if (config == null) {
+            throw new IllegalArgumentException(
+                    "Experiment config must not be null"
+            );
+        }
+
+
+        this.config =
+                config;
+    }
+
+
+    /*
+     * Старый API для ScaleExperimentTest.
+     */
     public List<LookupMetric> run(
+            ExperimentTopology topology,
+            int basePort
+    ) throws Exception {
+
+        return runDetailed(
+                topology,
+                basePort
+        ).metrics();
+    }
+
+
+    public ExperimentRunResult runDetailed(
             ExperimentTopology topology,
             int basePort
     ) throws Exception {
@@ -25,41 +67,73 @@ public class ExperimentRunner {
                 new ArrayList<>();
 
 
+        List<RoutingBucketMetric> buckets =
+                new ArrayList<>();
+
+
+        int nonDegenerateNodes;
+
+
         try (ExperimentCluster cluster =
                      new ExperimentCluster(
-                             NODE_COUNT,
+                             config,
                              basePort,
                              topology
                      )) {
+
+
+            printConfiguration(
+                    topology
+            );
 
 
             cluster.start();
 
 
             /*
-             * Обычная работа сети.
+             * =======================================
+             * NORMAL / CONVERGENCE PHASE
+             * =======================================
+             *
+             * 30 обычных lookup одновременно
+             * являются рабочей нагрузкой,
+             * после которой снимаем финальный
+             * routing-table snapshot.
              */
             metrics.addAll(
                     runLookups(
                             cluster,
                             topology,
                             "normal",
-                            LOOKUPS,
+                            config.lookups(),
                             12345
                     )
             );
 
 
+            buckets.addAll(
+                    snapshotRoutingTables(
+                            cluster,
+                            topology
+                    )
+            );
+
+
+            nonDegenerateNodes =
+                    verifyNonDegenerate(
+                            cluster,
+                            topology
+                    );
+
+
             /*
-             * Убиваем один узел.
-             *
-             * Не hub у STAR.
+             * =======================================
+             * FAILURE PHASE
+             * =======================================
              */
+
             int failedNode =
-                    topology
-                            == ExperimentTopology.STAR
-                            ? 6
-                            : 6;
+                    6;
 
 
             cluster.stopNode(
@@ -68,26 +142,28 @@ public class ExperimentRunner {
 
 
             Thread.sleep(
-                    300
+                    config.failureWaitMs()
             );
 
 
-            /*
-             * Повторяем после отказа.
-             */
             metrics.addAll(
                     runLookups(
                             cluster,
                             topology,
                             "one-node-failed",
-                            LOOKUPS,
+                            config.lookups(),
                             54321
                     )
             );
         }
 
 
-        return metrics;
+        return new ExperimentRunResult(
+                metrics,
+                buckets,
+                nonDegenerateNodes,
+                config.nodeCount()
+        );
     }
 
 
@@ -104,7 +180,9 @@ public class ExperimentRunner {
 
 
         Random random =
-                new Random(seed);
+                new Random(
+                        seed
+                );
 
 
         List<ExperimentNode> alive =
@@ -114,7 +192,6 @@ public class ExperimentRunner {
         for (int run = 1;
              run <= count;
              run++) {
-
 
             ExperimentNode source =
                     alive.get(
@@ -136,9 +213,7 @@ public class ExperimentRunner {
                                 )
                         );
 
-            } while (
-                    source == target
-            );
+            } while (source == target);
 
 
             long start =
@@ -171,12 +246,8 @@ public class ExperimentRunner {
                                 topology.name(),
                                 scenario,
                                 run,
-                                shortId(
-                                        source
-                                ),
-                                shortId(
-                                        target
-                                ),
+                                shortId(source),
+                                shortId(target),
                                 false,
                                 latency,
                                 0,
@@ -212,24 +283,202 @@ public class ExperimentRunner {
                             topology.name(),
                             scenario,
                             run,
-                            shortId(
-                                    source
-                            ),
-                            shortId(
-                                    target
-                            ),
+                            shortId(source),
+                            shortId(target),
                             success,
                             latency,
-                            lookupResult
-                                    .rpcCount(),
-                            lookupResult
-                                    .iterations()
+                            lookupResult.rpcCount(),
+                            lookupResult.iterations()
                     )
             );
         }
 
 
         return result;
+    }
+
+
+    private List<RoutingBucketMetric>
+    snapshotRoutingTables(
+            ExperimentCluster cluster,
+            ExperimentTopology topology
+    ) {
+
+        List<RoutingBucketMetric> result =
+                new ArrayList<>();
+
+
+        for (ExperimentNode node :
+                cluster.nodes()) {
+
+            for (int bucketIndex = 0;
+                 bucketIndex
+                         < node.routingTable()
+                         .bucketCount();
+                 bucketIndex++) {
+
+                KBucket bucket =
+                        node.routingTable()
+                                .getBucket(
+                                        bucketIndex
+                                );
+
+
+                List<Contact> contacts =
+                        bucket.contacts();
+
+
+                /*
+                 * Пишем даже пустые buckets:
+                 * преподаватель увидит
+                 * полное заполнение таблицы.
+                 */
+                if (contacts.isEmpty()) {
+
+                    result.add(
+                            new RoutingBucketMetric(
+                                    topology.name(),
+                                    node.nodeId()
+                                            .toHex(),
+                                    bucketIndex,
+                                    0,
+                                    null,
+                                    null,
+                                    null
+                            )
+                    );
+
+
+                    continue;
+                }
+
+
+                for (Contact contact :
+                        contacts) {
+
+                    result.add(
+                            new RoutingBucketMetric(
+                                    topology.name(),
+                                    node.nodeId()
+                                            .toHex(),
+                                    bucketIndex,
+                                    contacts.size(),
+                                    contact.nodeId()
+                                            .toHex(),
+                                    contact.host(),
+                                    contact.port()
+                            )
+                    );
+                }
+            }
+        }
+
+
+        return result;
+    }
+
+
+    private int verifyNonDegenerate(
+            ExperimentCluster cluster,
+            ExperimentTopology topology
+    ) {
+
+        int limit =
+                cluster.size() - 1;
+
+
+        int passing =
+                0;
+
+
+        System.out.println(
+                "\n[NON-DEGENERATE] "
+                        + topology
+        );
+
+
+        for (ExperimentNode node :
+                cluster.nodes()) {
+
+            int contacts =
+                    node.routingTable()
+                            .totalContacts();
+
+
+            boolean nonDegenerate =
+                    contacts < limit;
+
+
+            if (nonDegenerate) {
+
+                passing++;
+            }
+
+
+            System.out.println(
+                    "  node="
+                            + shortId(node)
+                            + ", contacts="
+                            + contacts
+                            + "/"
+                            + limit
+                            + ", pass="
+                            + nonDegenerate
+            );
+        }
+
+
+        double ratio =
+                (double) passing
+                        / cluster.size();
+
+
+        System.out.printf(
+                "  result=%d/%d (%.2f%%)%n",
+                passing,
+                cluster.size(),
+                ratio * 100.0
+        );
+
+
+        if (ratio
+                < REQUIRED_NON_DEGENERATE_RATIO) {
+
+            throw new IllegalStateException(
+                    "Degenerate DHT detected for "
+                            + topology
+                            + ": only "
+                            + String.format(
+                            "%.2f%%",
+                            ratio * 100.0
+                    )
+                            + " nodes have fewer than N-1 contacts"
+            );
+        }
+
+
+        return passing;
+    }
+
+
+    private void printConfiguration(
+            ExperimentTopology topology
+    ) {
+
+        System.out.println(
+                "[CONFIG] topology="
+                        + topology
+                        + ", N="
+                        + config.nodeCount()
+                        + ", K="
+                        + config.bucketCapacity()
+                        + ", ALPHA="
+                        + config.alpha()
+                        + ", resultLimit="
+                        + config.resultLimit()
+                        + ", lookups="
+                        + config.lookups()
+        );
     }
 
 
@@ -246,88 +495,224 @@ public class ExperimentRunner {
     }
 
 
-    public static void main(String[] args) throws Exception {
+    public ExperimentConfig config() {
 
-        ExperimentRunner runner = new ExperimentRunner();
+        return config;
+    }
 
 
-        List<LookupMetric> all = new ArrayList<>();
+    public static void main(
+            String[] args
+    ) throws Exception {
+
+        ExperimentConfig config =
+                ExperimentConfig.standard();
+
+
+        ExperimentRunner runner =
+                new ExperimentRunner(
+                        config
+                );
 
 
         System.out.println(
-                "=== RING experiment ==="
+                "======================================"
+        );
+
+        System.out.println(
+                " SHARED DHT EXPERIMENT CONFIG"
+        );
+
+        System.out.println(
+                "======================================"
+        );
+
+        System.out.println(
+                "N             = "
+                        + config.nodeCount()
+        );
+
+        System.out.println(
+                "K             = "
+                        + config.bucketCapacity()
+        );
+
+        System.out.println(
+                "ALPHA         = "
+                        + config.alpha()
+        );
+
+        System.out.println(
+                "resultLimit   = "
+                        + config.resultLimit()
+        );
+
+        System.out.println(
+                "lookups       = "
+                        + config.lookups()
         );
 
 
-        all.addAll(
-                runner.run(
+        /*
+         * =======================================
+         * RING
+         * =======================================
+         */
+
+        System.out.println(
+                "\n=== RING experiment ==="
+        );
+
+
+        ExperimentRunResult ring =
+                runner.runDetailed(
                         ExperimentTopology.RING,
                         10_000
-                )
+                );
+
+
+        ExperimentSummary.print(
+                ring.metrics()
         );
 
+
+        /*
+         * =======================================
+         * STAR
+         * =======================================
+         */
 
         System.out.println(
-                "=== STAR experiment ==="
+                "\n=== STAR experiment ==="
         );
 
 
-        all.addAll(runner.run(
+        ExperimentRunResult star =
+                runner.runDetailed(
                         ExperimentTopology.STAR,
                         11_000
-                )
+                );
+
+
+        ExperimentSummary.print(
+                star.metrics()
         );
 
 
-        Path output = Path.of(
+        List<LookupMetric> allMetrics =
+                new ArrayList<>();
+
+
+        allMetrics.addAll(
+                ring.metrics()
+        );
+
+        allMetrics.addAll(
+                star.metrics()
+        );
+
+
+        List<RoutingBucketMetric> allBuckets =
+                new ArrayList<>();
+
+
+        allBuckets.addAll(
+                ring.routingBuckets()
+        );
+
+        allBuckets.addAll(
+                star.routingBuckets()
+        );
+
+
+        Path lookupOutput =
+                Path.of(
                         "experiments",
                         "lookup-results.csv"
                 );
 
 
+        Path bucketCsv =
+                Path.of(
+                        "experiments",
+                        "routing-buckets.csv"
+                );
+
+
+        Path bucketJson =
+                Path.of(
+                        "experiments",
+                        "routing-buckets.json"
+                );
+
+
         CsvMetricsWriter.write(
-                output,
-                all
+                lookupOutput,
+                allMetrics
+        );
+
+
+        RoutingBucketWriter.writeCsv(
+                bucketCsv,
+                allBuckets
+        );
+
+
+        RoutingBucketWriter.writeJson(
+                bucketJson,
+                allBuckets
         );
 
 
         System.out.println(
-                "Experiment finished"
+                "\n======================================"
         );
 
         System.out.println(
-                "Results: "
-                        + output
+                " EXPERIMENT COMPLETE"
+        );
+
+        System.out.println(
+                "======================================"
+        );
+
+
+        System.out.println(
+                "Lookup results: "
+                        + lookupOutput
                         .toAbsolutePath()
         );
 
-        List<LookupMetric> ring =
-                runner.run(
-                        ExperimentTopology.RING,
-                        10_000
-                );
 
-        ExperimentSummary.print(
-                ring
-        );
-
-        all.addAll(
-                ring
+        System.out.println(
+                "Bucket CSV:     "
+                        + bucketCsv
+                        .toAbsolutePath()
         );
 
 
-        List<LookupMetric> star =
-                runner.run(
-                        ExperimentTopology.STAR,
-                        11_000
-                );
-
-        ExperimentSummary.print(
-                star
+        System.out.println(
+                "Bucket JSON:    "
+                        + bucketJson
+                        .toAbsolutePath()
         );
 
-        all.addAll(
-                star
+
+        System.out.printf(
+                "RING non-degenerate: %d/%d (%.2f%%)%n",
+                ring.nonDegenerateNodes(),
+                ring.totalNodes(),
+                ring.nonDegenerateRatio()
+                        * 100.0
+        );
+
+
+        System.out.printf(
+                "STAR non-degenerate: %d/%d (%.2f%%)%n",
+                star.nonDegenerateNodes(),
+                star.totalNodes(),
+                star.nonDegenerateRatio()
+                        * 100.0
         );
     }
 }

@@ -111,6 +111,10 @@ public class RoutingTable {
     }
 
 
+    public int bucketCount() {
+
+        return buckets.size();
+    }
 
 
 }

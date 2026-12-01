@@ -28,9 +28,92 @@ public class ExperimentNode {
 
     private final IterativeNodeLookup lookup;
 
-    private volatile boolean alive = true;
+    private final int alpha;
+
+    private final int resultLimit;
+
+    private volatile boolean alive =
+            true;
 
 
+    public ExperimentNode(
+            int index,
+            NodeId nodeId,
+            int port,
+            int bucketCapacity,
+            int alpha,
+            int resultLimit
+    ) {
+
+        if (alpha <= 0) {
+            throw new IllegalArgumentException(
+                    "Alpha must be positive"
+            );
+        }
+
+        if (resultLimit <= 0) {
+            throw new IllegalArgumentException(
+                    "Result limit must be positive"
+            );
+        }
+
+
+        this.index =
+                index;
+
+        this.nodeId =
+                nodeId;
+
+        this.port =
+                port;
+
+        this.alpha =
+                alpha;
+
+        this.resultLimit =
+                resultLimit;
+
+
+        this.routingTable =
+                new RoutingTable(
+                        nodeId,
+                        bucketCapacity
+                );
+
+
+        this.server =
+                new TcpServer(
+                        port,
+                        routingTable
+                );
+
+
+        this.serverThread =
+                new Thread(
+                        server::start,
+                        "experiment-node-"
+                                + index
+                );
+
+
+        this.rpcClient =
+                new DhtRpcClient();
+
+
+        this.lookup =
+                new IterativeNodeLookup(
+                        routingTable,
+                        rpcClient,
+                        alpha,
+                        resultLimit
+                );
+    }
+
+
+    /*
+     * Старый constructor оставляем,
+     * чтобы ничего лишнего не ломать.
+     */
     public ExperimentNode(
             int index,
             NodeId nodeId,
@@ -38,40 +121,14 @@ public class ExperimentNode {
             int bucketCapacity
     ) {
 
-        this.index = index;
-
-        this.nodeId = nodeId;
-
-        this.port = port;
-
-
-        this.routingTable = new RoutingTable(
-                        nodeId,
-                        bucketCapacity
-                );
-
-
-        this.server = new TcpServer(
-                        port,
-                        routingTable
-                );
-
-
-        this.serverThread = new Thread(
-                        server::start,
-                        "experiment-node-" + index
-                );
-
-
-        this.rpcClient = new DhtRpcClient();
-
-
-        this.lookup = new IterativeNodeLookup(
-                        routingTable,
-                        rpcClient,
-                        3,
-                        3
-                );
+        this(
+                index,
+                nodeId,
+                port,
+                bucketCapacity,
+                3,
+                3
+        );
     }
 
 
@@ -85,7 +142,8 @@ public class ExperimentNode {
             ExperimentNode other
     ) {
 
-        return routingTable.addOrRefresh(other.asContact()
+        return routingTable.addOrRefresh(
+                other.asContact()
         );
     }
 
@@ -101,10 +159,12 @@ public class ExperimentNode {
     }
 
 
-    public NodeLookupResult lookup(NodeId target
+    public NodeLookupResult lookup(
+            NodeId target
     ) {
 
-        return lookup.lookup(target
+        return lookup.lookup(
+                target
         );
     }
 
@@ -115,7 +175,10 @@ public class ExperimentNode {
             return;
         }
 
-        alive = false;
+
+        alive =
+                false;
+
 
         server.stop();
 
@@ -130,7 +193,8 @@ public class ExperimentNode {
 
         } catch (InterruptedException e) {
 
-            Thread.currentThread().interrupt();
+            Thread.currentThread()
+                    .interrupt();
         }
     }
 
@@ -157,5 +221,15 @@ public class ExperimentNode {
 
     public boolean alive() {
         return alive;
+    }
+
+
+    public int alpha() {
+        return alpha;
+    }
+
+
+    public int resultLimit() {
+        return resultLimit;
     }
 }
