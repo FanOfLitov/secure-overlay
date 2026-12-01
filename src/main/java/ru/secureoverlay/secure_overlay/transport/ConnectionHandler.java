@@ -179,8 +179,7 @@ public class ConnectionHandler
 
 
 
-                default ->
-                        throw new IllegalArgumentException(
+                default -> throw new IllegalArgumentException(
                                 "Unsupported frame type: "
                                         + request.type()
                         );
@@ -252,14 +251,10 @@ public class ConnectionHandler
                 );
 
 
-        NodeId target =
-                NodeId.fromHex(
-                        findRequest.targetNodeId()
-                );
+        NodeId target = NodeId.fromHex(findRequest.targetNodeId());
 
 
-        FindNodeService findNodeService =
-                new FindNodeService(
+        FindNodeService findNodeService = new FindNodeService(
                         routingTable,
                         FIND_NODE_LIMIT
                 );
@@ -271,8 +266,7 @@ public class ConnectionHandler
                 );
 
 
-        Frame responseFrame =
-                new Frame(
+        Frame responseFrame = new Frame(
                         SUPPORTED_VERSION,
                         FrameType.FIND_NODE_RESPONSE,
                         (short) 0,
@@ -289,8 +283,7 @@ public class ConnectionHandler
         );
 
 
-        System.out.println(
-                "[HANDLER] Sent FIND_NODE_RESPONSE: "
+        System.out.println("[HANDLER] Sent FIND_NODE_RESPONSE: "
                         + response.contacts()
                         .size()
                         + " contacts"
@@ -311,25 +304,75 @@ public class ConnectionHandler
                 );
 
 
-        System.out.println(
-                "[HANDLER] STORE key="
-                        + storeRequest
-                        .record()
-                        .key()
-        );
+        StoreResponse response;
 
 
-        StoreResult result =
-                storageService.store(
-                        storeRequest.record()
-                );
+        if (storeRequest.containsNodeRecord()) {
+
+            String requestedKey =
+                    storeRequest.requestedKey();
 
 
-        StoreResponse response =
-                new StoreResponse(
-                        result.stored(),
-                        result.reason()
-                );
+            System.out.println("[HANDLER] STORE NodeRecord key=" + requestedKey
+            );
+
+
+            var result = storageService.store(
+                            requestedKey,
+                            storeRequest.nodeRecord()
+                    );
+
+
+            boolean stored =
+                    switch (result) {
+
+                        case STORED,
+                             UPDATED,
+                             ALREADY_STORED -> true;
+
+                        default -> false;
+                    };
+
+
+            response =
+                    new StoreResponse(
+                            stored,
+                            result.name()
+                    );
+        }
+
+
+        else if (storeRequest.containsLegacyRecord()) {
+
+            System.out.println(
+                    "[HANDLER] STORE legacy key="
+                            + storeRequest
+                            .record()
+                            .key()
+            );
+
+
+            StoreResult result = storageService.store(
+                            storeRequest.record()
+                    );
+
+
+            response = new StoreResponse(
+                            result.stored(),
+                            result.reason()
+                    );
+        }
+
+
+
+        else {
+
+            response =
+                    new StoreResponse(
+                            false,
+                            "NULL_RECORD"
+                    );
+        }
 
 
         Frame responseFrame =
@@ -352,7 +395,7 @@ public class ConnectionHandler
 
         System.out.println(
                 "[HANDLER] Sent STORE_RESPONSE: "
-                        + result.reason()
+                        + response.reason()
         );
     }
 

@@ -6,6 +6,7 @@ import ru.secureoverlay.secure_overlay.dht.rpc.FindValueResponse;
 import ru.secureoverlay.secure_overlay.dht.rpc.StoreResponse;
 import ru.secureoverlay.secure_overlay.dht.storage.DhtRecord;
 import ru.secureoverlay.secure_overlay.identity.NodeId;
+import ru.secureoverlay.secure_overlay.dht.record.NodeRecord;
 
 import java.io.IOException;
 
@@ -94,6 +95,34 @@ public interface DhtRpc {
                 peer.host(),
                 peer.port(),
                 key
+        );
+    }
+
+
+    default StoreResponse store(
+            String host,
+            int port,
+            String requestedKey,
+            NodeRecord record
+    ) throws IOException {
+
+        throw new UnsupportedOperationException(
+                "NodeRecord STORE is not implemented"
+        );
+    }
+
+
+    default StoreResponse store(
+            Contact peer,
+            String requestedKey,
+            NodeRecord record
+    ) throws IOException {
+
+        return store(
+                peer.host(),
+                peer.port(),
+                requestedKey,
+                record
         );
     }
 }

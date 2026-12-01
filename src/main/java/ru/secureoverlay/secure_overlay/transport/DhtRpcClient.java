@@ -6,7 +6,7 @@ import ru.secureoverlay.secure_overlay.dht.storage.DhtRecord;
 import ru.secureoverlay.secure_overlay.identity.NodeId;
 import ru.secureoverlay.secure_overlay.protocol.*;
 import ru.secureoverlay.secure_overlay.security.tls.PeerIdentityBinding;
-
+import ru.secureoverlay.secure_overlay.dht.record.NodeRecord;
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLSocket;
 import java.io.IOException;
@@ -343,6 +343,105 @@ public class DhtRpcClient implements DhtRpc {
                 port,
                 null,
                 key
+        );
+    }
+
+    @Override
+    public StoreResponse store(
+            String host,
+            int port,
+            String requestedKey,
+            NodeRecord record
+    ) throws IOException {
+
+        return storeNodeRecord(
+                host,
+                port,
+                null,
+                requestedKey,
+                record
+        );
+    }
+
+
+    @Override
+    public StoreResponse store(
+            Contact peer,
+            String requestedKey,
+            NodeRecord record
+    ) throws IOException {
+
+        return storeNodeRecord(
+                peer.host(),
+                peer.port(),
+                peer.nodeId(),
+                requestedKey,
+                record
+        );
+    }
+
+
+    private StoreResponse storeNodeRecord(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId,
+            String requestedKey,
+            NodeRecord record
+    ) throws IOException {
+
+        if (requestedKey == null
+                || requestedKey.isBlank()) {
+
+            throw new IllegalArgumentException(
+                    "Requested DHT key must not be blank"
+            );
+        }
+
+
+        if (record == null) {
+
+            throw new IllegalArgumentException(
+                    "NodeRecord must not be null"
+            );
+        }
+
+
+        JsonPayloadCodec codec =
+                new JsonPayloadCodec();
+
+
+        StoreRequest storeRequest =
+                new StoreRequest(
+                        requestedKey,
+                        record
+                );
+
+
+        Frame response =
+                request(
+                        host,
+                        port,
+                        expectedPeerNodeId,
+                        FrameType.STORE_REQUEST,
+                        codec.encode(
+                                storeRequest
+                        )
+                );
+
+
+        if (response.type()
+                != FrameType.STORE_RESPONSE) {
+
+            throw new IOException(
+                    "Expected STORE_RESPONSE, got "
+                            + response.type()
+            );
+        }
+
+
+        return codec.decode(
+                response.payload(),
+                StoreResponse.class
         );
     }
 
