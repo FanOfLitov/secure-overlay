@@ -1,6 +1,9 @@
 package ru.secureoverlay.secure_overlay.transport;
 
+import ru.secureoverlay.secure_overlay.dht.Contact;
+import ru.secureoverlay.secure_overlay.identity.NodeId;
 import ru.secureoverlay.secure_overlay.protocol.*;
+import ru.secureoverlay.secure_overlay.security.tls.PeerIdentityBinding;
 import ru.secureoverlay.secure_overlay.tunnel.rpc.*;
 
 import javax.net.SocketFactory;
@@ -16,7 +19,9 @@ public class TunnelRpcClient {
 
     public TunnelRpcClient() {
 
-        this(SocketFactory.getDefault());
+        this(
+                SocketFactory.getDefault()
+        );
     }
 
 
@@ -24,18 +29,56 @@ public class TunnelRpcClient {
             SocketFactory socketFactory
     ) {
 
-        this.socketFactory = socketFactory;
+        this.socketFactory =
+                socketFactory;
     }
 
 
-    public TunnelBuildResponse build(String host, int port, TunnelBuildRequest buildRequest) throws IOException {
+    public TunnelBuildResponse build(
+            String host,
+            int port,
+            TunnelBuildRequest buildRequest
+    ) throws IOException {
 
-        JsonPayloadCodec codec = new JsonPayloadCodec();
+        return build(
+                host,
+                port,
+                null,
+                buildRequest
+        );
+    }
 
 
-        Frame response = request(
+    public TunnelBuildResponse build(
+            Contact peer,
+            TunnelBuildRequest buildRequest
+    ) throws IOException {
+
+        return build(
+                peer.host(),
+                peer.port(),
+                peer.nodeId(),
+                buildRequest
+        );
+    }
+
+
+    private TunnelBuildResponse build(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId,
+            TunnelBuildRequest buildRequest
+    ) throws IOException {
+
+        JsonPayloadCodec codec =
+                new JsonPayloadCodec();
+
+
+        Frame response =
+                request(
                         host,
                         port,
+                        expectedPeerNodeId,
                         FrameType.TUNNEL_BUILD,
                         codec.encode(
                                 buildRequest
@@ -43,7 +86,8 @@ public class TunnelRpcClient {
                 );
 
 
-        if (response.type() == FrameType.TUNNEL_BUILD_FAIL) {
+        if (response.type()
+                == FrameType.TUNNEL_BUILD_FAIL) {
 
             return new TunnelBuildResponse(
                     buildRequest.tunnelId(),
@@ -77,6 +121,36 @@ public class TunnelRpcClient {
             TunnelDataRequest dataRequest
     ) throws IOException {
 
+        return sendData(
+                host,
+                port,
+                null,
+                dataRequest
+        );
+    }
+
+
+    public TunnelAck sendData(
+            Contact peer,
+            TunnelDataRequest dataRequest
+    ) throws IOException {
+
+        return sendData(
+                peer.host(),
+                peer.port(),
+                peer.nodeId(),
+                dataRequest
+        );
+    }
+
+
+    private TunnelAck sendData(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId,
+            TunnelDataRequest dataRequest
+    ) throws IOException {
+
         JsonPayloadCodec codec =
                 new JsonPayloadCodec();
 
@@ -85,6 +159,7 @@ public class TunnelRpcClient {
                 request(
                         host,
                         port,
+                        expectedPeerNodeId,
                         FrameType.TUNNEL_DATA,
                         codec.encode(
                                 dataRequest
@@ -115,6 +190,36 @@ public class TunnelRpcClient {
             UUID tunnelId
     ) throws IOException {
 
+        closeTunnel(
+                host,
+                port,
+                null,
+                tunnelId
+        );
+    }
+
+
+    public void closeTunnel(
+            Contact peer,
+            UUID tunnelId
+    ) throws IOException {
+
+        closeTunnel(
+                peer.host(),
+                peer.port(),
+                peer.nodeId(),
+                tunnelId
+        );
+    }
+
+
+    private void closeTunnel(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId,
+            UUID tunnelId
+    ) throws IOException {
+
         JsonPayloadCodec codec =
                 new JsonPayloadCodec();
 
@@ -122,6 +227,7 @@ public class TunnelRpcClient {
         request(
                 host,
                 port,
+                expectedPeerNodeId,
                 FrameType.TUNNEL_CLOSE,
                 codec.encode(
                         tunnelId
@@ -133,6 +239,7 @@ public class TunnelRpcClient {
     private Frame request(
             String host,
             int port,
+            NodeId expectedPeerNodeId,
             FrameType type,
             byte[] payload
     ) throws IOException {
@@ -140,7 +247,8 @@ public class TunnelRpcClient {
         try (Socket socket =
                      createSocket(
                              host,
-                             port
+                             port,
+                             expectedPeerNodeId
                      )) {
 
             socket.setSoTimeout(
@@ -195,7 +303,8 @@ public class TunnelRpcClient {
 
     private Socket createSocket(
             String host,
-            int port
+            int port,
+            NodeId expectedPeerNodeId
     ) throws IOException {
 
         Socket socket =
@@ -208,13 +317,62 @@ public class TunnelRpcClient {
         if (socket
                 instanceof SSLSocket sslSocket) {
 
-            sslSocket.setEnabledProtocols(
-                    new String[]{
-                            "TLSv1.3"
-                    }
-            );
+            try {
 
-            sslSocket.startHandshake();
+                sslSocket.setEnabledProtocols(
+                        new String[]{
+                                "TLSv1.3"
+                        }
+                );
+
+
+                sslSocket.startHandshake();
+
+
+                NodeId actualPeerNodeId =
+                        PeerIdentityBinding
+                                .peerNodeId(
+                                        sslSocket
+                                                .getSession()
+                                );
+
+
+                System.out.println(
+                        "[TLS] Tunnel peer NodeID="
+                                + actualPeerNodeId
+                                .toHex()
+                );
+
+
+                if (expectedPeerNodeId != null) {
+
+                    PeerIdentityBinding.verify(
+                            sslSocket.getSession(),
+                            expectedPeerNodeId
+                    );
+
+
+                    System.out.println(
+                            "[TLS] Tunnel peer identity verified: "
+                                    + expectedPeerNodeId
+                                    .toHex()
+                    );
+                }
+
+
+            } catch (Exception e) {
+
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                }
+
+
+                throw new IOException(
+                        "Cannot verify TLS tunnel peer identity",
+                        e
+                );
+            }
         }
 
 

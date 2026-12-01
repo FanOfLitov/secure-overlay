@@ -24,6 +24,18 @@ public class ReplicationService {
             int replicationFactor
     ) {
 
+        if (lookup == null) {
+
+            throw new IllegalArgumentException("Lookup must not be null");
+        }
+
+
+        if (rpc == null) {
+
+            throw new IllegalArgumentException("RPC must not be null");
+        }
+
+
         if (replicationFactor <= 0) {
 
             throw new IllegalArgumentException(
@@ -31,20 +43,26 @@ public class ReplicationService {
             );
         }
 
-        this.lookup =
-                lookup;
 
-        this.rpc =
-                rpc;
+        this.lookup = lookup;
 
-        this.replicationFactor =
-                replicationFactor;
+        this.rpc = rpc;
+
+        this.replicationFactor = replicationFactor;
     }
 
 
     public ReplicationResult replicate(
             DhtRecord record
     ) {
+
+        if (record == null) {
+
+            throw new IllegalArgumentException(
+                    "Record must not be null"
+            );
+        }
+
 
         NodeId target =
                 DhtKey.fromString(
@@ -68,17 +86,23 @@ public class ReplicationService {
                         .toList();
 
 
-        int successful = 0;
+        int successful =
+                0;
 
 
         for (Contact contact : holders) {
 
             try {
 
+                /*
+                 * Contact-based RPC.
+                 *
+                 * Настоящий DhtRpcClient
+                 * проверяет TLS identity.
+                 */
                 StoreResponse response =
                         rpc.store(
-                                contact.host(),
-                                contact.port(),
+                                contact,
                                 record
                         );
 
@@ -93,10 +117,12 @@ public class ReplicationService {
 
                 System.err.println(
                         "[REPLICATION] Cannot store at "
+                                + contact.nodeId().toHex()
+                                + " ("
                                 + contact.host()
                                 + ":"
                                 + contact.port()
-                                + " - "
+                                + ") - "
                                 + e.getMessage()
                 );
             }

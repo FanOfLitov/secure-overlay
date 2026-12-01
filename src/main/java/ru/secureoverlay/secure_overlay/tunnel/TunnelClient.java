@@ -69,8 +69,7 @@ public class TunnelClient {
 
 
         TunnelBuildResponse response = rpc.build(
-                        entry.host(),
-                        entry.port(),
+                        entry,
                         request
                 );
 
@@ -126,12 +125,7 @@ public class TunnelClient {
 
 
         return rpc.sendData(
-                tunnel.entryRelay()
-                        .host(),
-
-                tunnel.entryRelay()
-                        .port(),
-
+                tunnel.entryRelay(),
                 request
         );
     }

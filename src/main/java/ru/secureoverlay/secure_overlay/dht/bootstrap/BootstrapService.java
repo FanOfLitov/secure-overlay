@@ -10,9 +10,13 @@ import ru.secureoverlay.secure_overlay.transport.DhtRpc;
 import java.io.IOException;
 
 public class BootstrapService {
+
     private final NodeId localNodeId;
+
     private final RoutingTable routingTable;
+
     private final DhtRpc rpc;
+
     private final IterativeNodeLookup lookup;
 
 
@@ -33,22 +37,40 @@ public class BootstrapService {
     }
 
 
-    public NodeLookupResult bootstrap(Contact bootstrapContact) throws IOException {
+    public NodeLookupResult bootstrap(
+            Contact bootstrapContact
+    ) throws IOException {
 
-        boolean alive =
-                rpc.ping(
-                        bootstrapContact.host(),
-                        bootstrapContact.port()
-                );
+        if (bootstrapContact == null) {
+
+            throw new IllegalArgumentException(
+                    "Bootstrap contact must not be null"
+            );
+        }
+
+
+        /*
+         * В production DhtRpcClient этот вызов
+         * сверяет public key TLS-сертификата
+         * с bootstrapContact.nodeId().
+         */
+        boolean alive = rpc.ping(bootstrapContact);
+
 
         if (!alive) {
 
             throw new IOException("Bootstrap node did not respond to PING");
         }
 
+
         routingTable.addOrRefresh(bootstrapContact);
 
 
-        return lookup.lookup(localNodeId);
+        /*
+         * Self-lookup после первичного PING.
+         */
+        return lookup.lookup(
+                localNodeId
+        );
     }
 }

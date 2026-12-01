@@ -18,7 +18,9 @@ import static ru.secureoverlay.secure_overlay.dht.XorDistance.between;
 public class FindValueService {
 
     private final RoutingTable routingTable;
+
     private final DhtRpc rpc;
+
     private final int alpha;
 
 
@@ -28,9 +30,38 @@ public class FindValueService {
             int alpha
     ) {
 
-        this.routingTable = routingTable;
-        this.rpc = rpc;
-        this.alpha = alpha;
+        if (routingTable == null) {
+
+            throw new IllegalArgumentException(
+                    "Routing table must not be null"
+            );
+        }
+
+
+        if (rpc == null) {
+
+            throw new IllegalArgumentException(
+                    "RPC must not be null"
+            );
+        }
+
+
+        if (alpha <= 0) {
+
+            throw new IllegalArgumentException(
+                    "Alpha must be positive"
+            );
+        }
+
+
+        this.routingTable =
+                routingTable;
+
+        this.rpc =
+                rpc;
+
+        this.alpha =
+                alpha;
     }
 
 
@@ -38,13 +69,24 @@ public class FindValueService {
             String key
     ) {
 
+        if (key == null
+                || key.isBlank()) {
+
+            throw new IllegalArgumentException(
+                    "DHT key must not be blank"
+            );
+        }
+
+
         NodeId target =
                 DhtKey.fromString(
                         key
                 );
 
+
         Map<NodeId, Contact> candidates =
                 new HashMap<>();
+
 
         Set<NodeId> queried =
                 new HashSet<>();
@@ -67,32 +109,36 @@ public class FindValueService {
         while (true) {
 
             var batch =
-                    candidates.values()
+                    candidates
+                            .values()
                             .stream()
 
                             .filter(
-                                    c ->
+                                    contact ->
                                             !queried.contains(
-                                                    c.nodeId()
+                                                    contact.nodeId()
                                             )
                             )
 
                             .sorted(
                                     Comparator.comparing(
-                                            c ->
+                                            contact ->
                                                     between(
-                                                            c.nodeId(),
+                                                            contact.nodeId(),
                                                             target
                                                     )
                                     )
                             )
 
-                            .limit(alpha)
+                            .limit(
+                                    alpha
+                            )
 
                             .toList();
 
 
             if (batch.isEmpty()) {
+
                 return null;
             }
 
@@ -103,14 +149,24 @@ public class FindValueService {
                         contact.nodeId()
                 );
 
+
                 try {
 
+                    /*
+                     * Contact-based RPC:
+                     * TLS identity pinning включён.
+                     */
                     FindValueResponse response =
                             rpc.findValue(
-                                    contact.host(),
-                                    contact.port(),
+                                    contact,
                                     key
                             );
+
+
+                    if (response == null) {
+
+                        continue;
+                    }
 
 
                     if (response.found()) {
@@ -118,9 +174,21 @@ public class FindValueService {
                         DhtRecord record =
                                 response.record();
 
+
+                        /*
+                         * Это пока legacy-проверка.
+                         *
+                         * Следующим патчем заменяем её
+                         * на NodeRecordValidator и
+                         * обязательную проверку:
+                         *
+                         * requestedKey ==
+                         * SHA-256("node:" || record.nodeId)
+                         */
                         if (record != null
-                                && DhtRecordSigner
-                                .verify(record)
+                                && DhtRecordSigner.verify(
+                                record
+                        )
                                 && !record.expired()) {
 
                             return record;
@@ -128,25 +196,55 @@ public class FindValueService {
                     }
 
 
+                    if (response.contacts() == null) {
+
+                        continue;
+                    }
+
+
                     for (var dto :
                             response.contacts()) {
 
-                        Contact discovered =
-                                ContactMapper.fromDto(
-                                        dto
-                                );
+                        Contact discovered;
+
+                        try {
+
+                            discovered =
+                                    ContactMapper.fromDto(
+                                            dto
+                                    );
+
+                        } catch (Exception e) {
+
+                            System.err.println(
+                                    "[FIND_VALUE] Invalid contact ignored: "
+                                            + e.getMessage()
+                            );
+
+                            continue;
+                        }
+
 
                         candidates.putIfAbsent(
                                 discovered.nodeId(),
                                 discovered
                         );
 
+
                         routingTable.addOrRefresh(
                                 discovered
                         );
                     }
 
-                } catch (Exception ignored) {
+
+                } catch (Exception e) {
+
+                    System.err.println(
+                            "[FIND_VALUE] Cannot query "
+                                    + contact.nodeId().toHex()
+                                    + ": "
+                                    + e.getMessage()
+                    );
                 }
             }
         }

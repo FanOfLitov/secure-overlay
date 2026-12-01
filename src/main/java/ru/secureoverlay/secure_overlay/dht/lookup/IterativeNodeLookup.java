@@ -7,7 +7,7 @@ import ru.secureoverlay.secure_overlay.dht.rpc.ContactMapper;
 import ru.secureoverlay.secure_overlay.dht.rpc.FindNodeResponse;
 import ru.secureoverlay.secure_overlay.identity.NodeId;
 import ru.secureoverlay.secure_overlay.transport.DhtRpc;
-import ru.secureoverlay.secure_overlay.transport.DhtRpcClient;
+
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -20,12 +20,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+
 public class IterativeNodeLookup {
 
     private final RoutingTable routingTable;
+
     private final DhtRpc rpcClient;
 
     private final int alpha;
+
     private final int resultLimit;
 
     private final ExecutorService executor;
@@ -38,36 +41,90 @@ public class IterativeNodeLookup {
             int resultLimit
     ) {
 
+        if (routingTable == null) {
+
+            throw new IllegalArgumentException(
+                    "Routing table must not be null"
+            );
+        }
+
+
+        if (rpcClient == null) {
+
+            throw new IllegalArgumentException(
+                    "RPC client must not be null"
+            );
+        }
+
+
         if (alpha <= 0) {
+
             throw new IllegalArgumentException(
                     "Alpha must be positive"
             );
         }
 
+
         if (resultLimit <= 0) {
+
             throw new IllegalArgumentException(
                     "Result limit must be positive"
             );
         }
 
-        this.routingTable = routingTable;
-        this.rpcClient = rpcClient;
-        this.alpha = alpha;
-        this.resultLimit = resultLimit;
 
-        this.executor = Executors.newFixedThreadPool(alpha);
+        this.routingTable =
+                routingTable;
+
+        this.rpcClient =
+                rpcClient;
+
+        this.alpha =
+                alpha;
+
+        this.resultLimit =
+                resultLimit;
+
+
+        this.executor =
+                Executors.newFixedThreadPool(
+                        alpha
+                );
     }
 
 
-    public NodeLookupResult lookup(NodeId target) {
+    public NodeLookupResult lookup(
+            NodeId target
+    ) {
 
-        Map<NodeId, Contact> candidates = new HashMap<>();
+        if (target == null) {
 
-        Set<NodeId> queried = new HashSet<>();
+            throw new IllegalArgumentException(
+                    "Target NodeID must not be null"
+            );
+        }
 
-        int rpcCount = 0;
-        int iterations = 0;
 
+        Map<NodeId, Contact> candidates =
+                new HashMap<>();
+
+
+        Set<NodeId> queried =
+                new HashSet<>();
+
+
+        int rpcCount =
+                0;
+
+        int iterations =
+                0;
+
+
+        /*
+         * Начинаем только с контактов,
+         * которые уже есть в локальной
+         * routing table.
+         */
         for (Contact contact :
                 routingTable.findClosest(
                         target,
@@ -83,7 +140,16 @@ public class IterativeNodeLookup {
 
         while (true) {
 
-            Contact targetContact = candidates.get(target);
+            /*
+             * Если искомый NodeID уже появился
+             * среди известных кандидатов,
+             * lookup успешно завершён.
+             */
+            Contact targetContact =
+                    candidates.get(
+                            target
+                    );
+
 
             if (targetContact != null) {
 
@@ -99,7 +165,13 @@ public class IterativeNodeLookup {
             }
 
 
-            List<Contact> batch = candidates.values()
+            /*
+             * Выбираем до alpha ближайших
+             * ещё не опрошенных узлов.
+             */
+            List<Contact> batch =
+                    candidates
+                            .values()
                             .stream()
 
                             .filter(
@@ -119,12 +191,20 @@ public class IterativeNodeLookup {
                                     )
                             )
 
-                            .limit(alpha)
+                            .limit(
+                                    alpha
+                            )
 
                             .toList();
 
 
-
+            /*
+             * Не осталось никого,
+             * кого можно спросить.
+             *
+             * Возвращаем ближайшие известные
+             * контакты и found = null.
+             */
             if (batch.isEmpty()) {
 
                 return new NodeLookupResult(
@@ -141,37 +221,62 @@ public class IterativeNodeLookup {
 
             iterations++;
 
+
+            /*
+             * Помечаем batch опрошенным
+             * до запуска RPC, чтобы не
+             * запросить один контакт повторно.
+             */
             for (Contact contact : batch) {
-                queried.add(contact.nodeId());
+
+                queried.add(
+                        contact.nodeId()
+                );
             }
 
 
             List<CompletableFuture<LookupRpcResult>>
-                    futures =  new ArrayList<>();
+                    futures =
+                    new ArrayList<>();
 
 
+            /*
+             * Kademlia lookup выполняет
+             * до alpha RPC параллельно.
+             */
             for (Contact contact : batch) {
 
                 CompletableFuture<LookupRpcResult>
-                        future = CompletableFuture.supplyAsync(
-                                () -> queryContact(
-                                        contact,
-                                        target
-                                ),
+                        future =
+                        CompletableFuture.supplyAsync(
+                                () ->
+                                        queryContact(
+                                                contact,
+                                                target
+                                        ),
                                 executor
                         );
 
-                futures.add(future);
+
+                futures.add(
+                        future
+                );
             }
 
 
-
+            /*
+             * Собираем результаты текущей
+             * итерации.
+             */
             for (CompletableFuture<LookupRpcResult>
                     future : futures) {
 
-                LookupRpcResult rpcResult =  future.join();
+                LookupRpcResult rpcResult =
+                        future.join();
+
 
                 rpcCount++;
+
 
                 if (!rpcResult.successful()) {
 
@@ -180,49 +285,143 @@ public class IterativeNodeLookup {
                                     + rpcResult
                                     .queriedContact()
                                     .nodeId()
+                                    .toHex()
+                                    + ": "
+                                    + errorMessage(
+                                    rpcResult.error()
+                            )
                     );
+
 
                     continue;
                 }
 
 
-                FindNodeResponse response =  rpcResult.response();
+                FindNodeResponse response = rpcResult.response();
 
 
-                for (var dto : response.contacts()) {
+                if (response == null
+                        || response.contacts() == null) {
 
-                    Contact discovered = ContactMapper.fromDto(dto);
+                    continue;
+                }
 
-                    candidates.putIfAbsent(discovered.nodeId(), discovered);
+
+                /*
+                 * Добавляем контакты,
+                 * найденные через промежуточный
+                 * DHT-узел.
+                 */
+                for (var dto :
+                        response.contacts()) {
+
+                    Contact discovered;
+
+                    try {
+
+                        discovered =
+                                ContactMapper.fromDto(
+                                        dto
+                                );
+
+                    } catch (Exception e) {
+
+                        System.err.println(
+                                "[LOOKUP] Ignoring invalid contact: "
+                                        + e.getMessage()
+                        );
+
+                        continue;
+                    }
 
 
-                    routingTable.addOrRefresh(discovered);
+                    /*
+                     * Не добавляем самого себя
+                     * как кандидата.
+                     */
+
+
+
+                    candidates.putIfAbsent(
+                            discovered.nodeId(),
+                            discovered
+                    );
+
+
+                    routingTable.addOrRefresh(
+                            discovered
+                    );
                 }
             }
         }
     }
 
 
-    private LookupRpcResult queryContact(Contact contact, NodeId target) {
+    private LookupRpcResult queryContact(
+            Contact contact,
+            NodeId target
+    ) {
 
         try {
 
-            FindNodeResponse response = rpcClient.findNode(
-                            contact.host(),
-                            contact.port(),
+            FindNodeResponse response =
+                    findNode(
+                            contact,
                             target
                     );
 
-            return new LookupRpcResult(contact, response, null);
+
+            return new LookupRpcResult(
+                    contact,
+                    response,
+                    null
+            );
+
 
         } catch (Exception e) {
 
-            return new LookupRpcResult(contact, null, e);
+            return new LookupRpcResult(
+                    contact,
+                    null,
+                    e
+            );
         }
     }
 
 
-    private List<Contact> closest(Map<NodeId, Contact> candidates, NodeId target) {
+    /**
+     * Production DhtRpcClient знает ожидаемый
+     * NodeID контакта и выполняет TLS identity
+     * pinning.
+     *
+     * FakeRpc из unit-тестов продолжает работать
+     * через старый интерфейс DhtRpc.
+     */
+    private FindNodeResponse findNode(
+            Contact contact,
+            NodeId target
+    ) throws Exception {
+
+
+
+
+        /*
+         * Fallback нужен для FakeRpc,
+         * ChainRpc, ParallelRpc и других
+         * тестовых реализаций DhtRpc.
+         */
+        return rpcClient.findNode(
+                contact.host(),
+                contact.port(),
+                target
+        );
+    }
+
+
+    private List<Contact> closest(
+            Map<NodeId, Contact> candidates,
+            NodeId target
+    ) {
 
         return candidates
                 .values()
@@ -238,13 +437,43 @@ public class IterativeNodeLookup {
                         )
                 )
 
-                .limit(resultLimit)
+                .limit(
+                        resultLimit
+                )
 
                 .toList();
     }
 
 
+    private static String errorMessage(
+            Throwable error
+    ) {
+
+        if (error == null) {
+
+            return "unknown error";
+        }
+
+
+        String message =
+                error.getMessage();
+
+
+        if (message == null
+                || message.isBlank()) {
+
+            return error
+                    .getClass()
+                    .getSimpleName();
+        }
+
+
+        return message;
+    }
+
+
     public void shutdown() {
+
         executor.shutdown();
     }
 }

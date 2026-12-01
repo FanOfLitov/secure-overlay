@@ -1,19 +1,22 @@
 package ru.secureoverlay.secure_overlay.transport;
 
+import ru.secureoverlay.secure_overlay.dht.Contact;
 import ru.secureoverlay.secure_overlay.dht.rpc.*;
 import ru.secureoverlay.secure_overlay.dht.storage.DhtRecord;
 import ru.secureoverlay.secure_overlay.identity.NodeId;
 import ru.secureoverlay.secure_overlay.protocol.*;
+import ru.secureoverlay.secure_overlay.security.tls.PeerIdentityBinding;
 
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLSocket;
 import java.io.IOException;
 import java.net.Socket;
 import java.util.UUID;
-import ru.secureoverlay.secure_overlay.security.tls.TlsPeerIdentity;
-public class DhtRpcClient implements DhtRpc{
+
+public class DhtRpcClient implements DhtRpc {
 
     private final SocketFactory socketFactory;
+
 
     public DhtRpcClient() {
 
@@ -21,6 +24,8 @@ public class DhtRpcClient implements DhtRpc{
                 SocketFactory.getDefault()
         );
     }
+
+
     public DhtRpcClient(
             SocketFactory socketFactory
     ) {
@@ -29,12 +34,57 @@ public class DhtRpcClient implements DhtRpc{
                 socketFactory;
     }
 
+
+    /*
+     * Legacy API.
+     *
+     * Нужен для существующего интерфейса DhtRpc
+     * и unit-тестов без TLS identity pinning.
+     */
     @Override
-    public boolean ping(String host, int port) throws IOException {
+    public boolean ping(
+            String host,
+            int port
+    ) throws IOException {
 
-        try (Socket socket =createSocket(host, port)) {
+        return ping(
+                host,
+                port,
+                null
+        );
+    }
 
-            socket.setSoTimeout(5000);
+
+    @Override
+    public boolean ping(
+            Contact peer
+    ) throws IOException {
+
+        return ping(
+                peer.host(),
+                peer.port(),
+                peer.nodeId()
+        );
+    }
+
+
+    private boolean ping(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId
+    ) throws IOException {
+
+        try (Socket socket =
+                     createSocket(
+                             host,
+                             port,
+                             expectedPeerNodeId
+                     )) {
+
+            socket.setSoTimeout(
+                    5000
+            );
+
 
             FrameEncoder encoder =
                     new FrameEncoder();
@@ -42,47 +92,115 @@ public class DhtRpcClient implements DhtRpc{
             FrameDecoder decoder =
                     new FrameDecoder();
 
-            Frame ping =
-                    new Frame((byte) 1, FrameType.PING, (short) 0, UUID.randomUUID(), new byte[0]);
 
-            socket.getOutputStream().write(encoder.encode(ping));
+            Frame ping =
+                    new Frame(
+                            (byte) 1,
+                            FrameType.PING,
+                            (short) 0,
+                            UUID.randomUUID(),
+                            new byte[0]
+                    );
+
+
+            socket.getOutputStream()
+                    .write(
+                            encoder.encode(
+                                    ping
+                            )
+                    );
 
             socket.getOutputStream()
                     .flush();
+
 
             Frame response =
                     decoder.decode(
                             socket.getInputStream()
                     );
 
+
             RpcValidator.validateResponse(
                     ping,
                     response
             );
 
-            return response.type() == FrameType.PONG;
+
+            return response.type()
+                    == FrameType.PONG;
         }
     }
 
-    @Override
-    public FindNodeResponse findNode(String host, int port, NodeId target) throws IOException {
 
-        try (Socket socket = createSocket(
+    @Override
+    public FindNodeResponse findNode(
+            String host,
+            int port,
+            NodeId target
+    ) throws IOException {
+
+        return findNode(
+                host,
+                port,
+                null,
+                target
+        );
+    }
+
+
+    @Override
+    public FindNodeResponse findNode(
+            Contact peer,
+            NodeId target
+    ) throws IOException {
+
+        return findNode(
+                peer.host(),
+                peer.port(),
+                peer.nodeId(),
+                target
+        );
+    }
+
+
+    private FindNodeResponse findNode(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId,
+            NodeId target
+    ) throws IOException {
+
+        try (Socket socket =
+                     createSocket(
                              host,
-                             port
+                             port,
+                             expectedPeerNodeId
                      )) {
 
-            socket.setSoTimeout(5000);
+            socket.setSoTimeout(
+                    5000
+            );
 
-            FrameEncoder encoder = new FrameEncoder();
 
-            FrameDecoder decoder = new FrameDecoder();
+            FrameEncoder encoder =
+                    new FrameEncoder();
 
-            JsonPayloadCodec jsonCodec = new JsonPayloadCodec();
+            FrameDecoder decoder =
+                    new FrameDecoder();
 
-            FindNodeRequest requestPayload = new FindNodeRequest(target.toHex());
+            JsonPayloadCodec jsonCodec =
+                    new JsonPayloadCodec();
 
-            UUID requestId = UUID.randomUUID();
+
+            FindNodeRequest requestPayload =
+                    new FindNodeRequest(
+                            target.toHex()
+                    );
+
+
+            UUID requestId =
+                    UUID.randomUUID();
+
 
             Frame request =
                     new Frame(
@@ -95,6 +213,7 @@ public class DhtRpcClient implements DhtRpc{
                             )
                     );
 
+
             socket.getOutputStream()
                     .write(
                             encoder.encode(
@@ -105,23 +224,28 @@ public class DhtRpcClient implements DhtRpc{
             socket.getOutputStream()
                     .flush();
 
+
             Frame response =
                     decoder.decode(
                             socket.getInputStream()
                     );
+
 
             RpcValidator.validateResponse(
                     request,
                     response
             );
 
-            if (response.type() != FrameType.FIND_NODE_RESPONSE) {
 
-                throw new IllegalStateException(
+            if (response.type()
+                    != FrameType.FIND_NODE_RESPONSE) {
+
+                throw new IOException(
                         "Expected FIND_NODE_RESPONSE, got "
                                 + response.type()
                 );
             }
+
 
             return jsonCodec.decode(
                     response.payload(),
@@ -138,16 +262,57 @@ public class DhtRpcClient implements DhtRpc{
             DhtRecord record
     ) throws IOException {
 
-        JsonPayloadCodec codec = new JsonPayloadCodec();
+        return store(
+                host,
+                port,
+                null,
+                record
+        );
+    }
 
-        StoreRequest storeRequest = new StoreRequest(record);
 
-        Frame response = request(
+    public StoreResponse store(
+            Contact peer,
+            DhtRecord record
+    ) throws IOException {
+
+        return store(
+                peer.host(),
+                peer.port(),
+                peer.nodeId(),
+                record
+        );
+    }
+
+
+    private StoreResponse store(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId,
+            DhtRecord record
+    ) throws IOException {
+
+        JsonPayloadCodec codec =
+                new JsonPayloadCodec();
+
+
+        StoreRequest storeRequest =
+                new StoreRequest(
+                        record
+                );
+
+
+        Frame response =
+                request(
                         host,
                         port,
+                        expectedPeerNodeId,
                         FrameType.STORE_REQUEST,
-                        codec.encode(storeRequest)
+                        codec.encode(
+                                storeRequest
+                        )
                 );
+
 
         if (response.type()
                 != FrameType.STORE_RESPONSE) {
@@ -158,39 +323,82 @@ public class DhtRpcClient implements DhtRpc{
             );
         }
 
+
         return codec.decode(
                 response.payload(),
                 StoreResponse.class
         );
     }
 
+
     @Override
-    public FindValueResponse findValue(String host, int port, String key
+    public FindValueResponse findValue(
+            String host,
+            int port,
+            String key
+    ) throws IOException {
+
+        return findValue(
+                host,
+                port,
+                null,
+                key
+        );
+    }
+
+
+    public FindValueResponse findValue(
+            Contact peer,
+            String key
+    ) throws IOException {
+
+        return findValue(
+                peer.host(),
+                peer.port(),
+                peer.nodeId(),
+                key
+        );
+    }
+
+
+    private FindValueResponse findValue(
+            String host,
+            int port,
+            NodeId expectedPeerNodeId,
+            String key
     ) throws IOException {
 
         JsonPayloadCodec codec =
                 new JsonPayloadCodec();
+
 
         FindValueRequest request =
                 new FindValueRequest(
                         key
                 );
 
+
         Frame response =
                 request(
                         host,
                         port,
+                        expectedPeerNodeId,
                         FrameType.FIND_VALUE_REQUEST,
-                        codec.encode(request)
+                        codec.encode(
+                                request
+                        )
                 );
+
 
         if (response.type()
                 != FrameType.FIND_VALUE_RESPONSE) {
 
             throw new IOException(
-                    "Expected FIND_VALUE_RESPONSE"
+                    "Expected FIND_VALUE_RESPONSE, got "
+                            + response.type()
             );
         }
+
 
         return codec.decode(
                 response.payload(),
@@ -202,19 +410,32 @@ public class DhtRpcClient implements DhtRpc{
     private Frame request(
             String host,
             int port,
+            NodeId expectedPeerNodeId,
             FrameType type,
             byte[] payload
     ) throws IOException {
 
-        try (Socket socket = createSocket(host, port)) {
+        try (Socket socket =
+                     createSocket(
+                             host,
+                             port,
+                             expectedPeerNodeId
+                     )) {
 
-            socket.setSoTimeout(5000);
+            socket.setSoTimeout(
+                    5000
+            );
 
-            FrameEncoder encoder = new FrameEncoder();
 
-            FrameDecoder decoder = new FrameDecoder();
+            FrameEncoder encoder =
+                    new FrameEncoder();
 
-            Frame request = new Frame(
+            FrameDecoder decoder =
+                    new FrameDecoder();
+
+
+            Frame request =
+                    new Frame(
                             (byte) 1,
                             type,
                             (short) 0,
@@ -222,26 +443,39 @@ public class DhtRpcClient implements DhtRpc{
                             payload
                     );
 
+
             socket.getOutputStream()
                     .write(
-                            encoder.encode(request)
+                            encoder.encode(
+                                    request
+                            )
                     );
 
-            socket.getOutputStream().flush();
+            socket.getOutputStream()
+                    .flush();
 
-            Frame response = decoder.decode(socket.getInputStream());
 
-            RpcValidator.validateResponse(request, response);
+            Frame response =
+                    decoder.decode(
+                            socket.getInputStream()
+                    );
+
+
+            RpcValidator.validateResponse(
+                    request,
+                    response
+            );
+
 
             return response;
         }
-
     }
 
 
     private Socket createSocket(
             String host,
-            int port
+            int port,
+            NodeId expectedPeerNodeId
     ) throws IOException {
 
         Socket socket =
@@ -251,49 +485,75 @@ public class DhtRpcClient implements DhtRpc{
                 );
 
 
-        if (socket instanceof SSLSocket sslSocket) {
-
-            sslSocket.setEnabledProtocols(
-                    new String[]{
-                            "TLSv1.3"
-                    }
-            );
-
-            /*
-             * Явно выполняем handshake
-             * до передачи наших Frame.
-             */
-            sslSocket.startHandshake();
-
-
-            System.out.println(
-                    "[TLS] Connected using "
-                            + sslSocket
-                            .getSession()
-                            .getProtocol()
-            );
-
+        if (socket
+                instanceof SSLSocket sslSocket) {
 
             try {
 
-                NodeId peerNodeId =
-                        TlsPeerIdentity.nodeId(
-                                sslSocket.getSession()
-                        );
+                sslSocket.setEnabledProtocols(
+                        new String[]{
+                                "TLSv1.3"
+                        }
+                );
+
+
+                sslSocket.startHandshake();
+
+
+                System.out.println(
+                        "[TLS] Connected using "
+                                + sslSocket
+                                .getSession()
+                                .getProtocol()
+                );
+
+
+                NodeId actualPeerNodeId =
+                        PeerIdentityBinding
+                                .peerNodeId(
+                                        sslSocket
+                                                .getSession()
+                                );
 
 
                 System.out.println(
                         "[TLS] Peer NodeID="
-                                + peerNodeId.toHex()
+                                + actualPeerNodeId
+                                .toHex()
                 );
+
+
+                /*
+                 * Если caller знает Contact,
+                 * TLS public key обязан соответствовать
+                 * NodeID из routing table.
+                 */
+                if (expectedPeerNodeId != null) {
+
+                    PeerIdentityBinding.verify(
+                            sslSocket.getSession(),
+                            expectedPeerNodeId
+                    );
+
+
+                    System.out.println(
+                            "[TLS] Peer identity verified: "
+                                    + expectedPeerNodeId
+                                    .toHex()
+                    );
+                }
+
 
             } catch (Exception e) {
 
-                socket.close();
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                }
+
 
                 throw new IOException(
-                        "Cannot verify peer identity",
-                        e
+                        "Cannot verify TLS peer identity", e
                 );
             }
         }

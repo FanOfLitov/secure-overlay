@@ -86,8 +86,7 @@ public class TunnelService {
         try {
 
             return rpcClient.build(
-                    next.host(),
-                    next.port(),
+                    next,
                     forwarded
             );
 
@@ -175,8 +174,7 @@ public class TunnelService {
                  * не расшифровываем.
                  */
                 return rpcClient.sendData(
-                        next.host(),
-                        next.port(),
+                        next,
                         request
                 );
 
@@ -258,8 +256,7 @@ public class TunnelService {
             try {
 
                 rpcClient.closeTunnel(
-                        next.host(),
-                        next.port(),
+                        next,
                         tunnelId
                 );
 
