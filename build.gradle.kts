@@ -78,3 +78,19 @@ tasks.register<JavaExec>("runSerializationBenchmark") {
 		"ru.secureoverlay.secure_overlay.experiment.SerializationBenchmarkRunner"
 	)
 }
+
+
+tasks.register<JavaExec>("runConvergenceExperiment") {
+
+    group = "application"
+
+    description =
+        "Run five cold-start convergence experiments for RING and STAR"
+
+    classpath =
+        sourceSets["main"].runtimeClasspath
+
+    mainClass.set(
+        "ru.secureoverlay.secure_overlay.experiment.ConvergenceExperimentRunner"
+    )
+}

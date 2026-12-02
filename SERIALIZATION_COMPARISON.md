@@ -8,10 +8,10 @@ Production Secure Overlay traffic remains JSON; the binary codec is used only fo
 
 | Message | Format | Size, bytes | Encode avg, us | Decode avg, us |
 |---|---:|---:|---:|---:|
-| FIND_VALUE_REQUEST | JSON | 74 | 57.148 | 52.856 |
-| FIND_VALUE_REQUEST | BINARY | 68 | 15.088 | 7.427 |
-| NODE_RECORD | JSON | 416 | 51.279 | 63.317 |
-| NODE_RECORD | BINARY | 308 | 7.943 | 17.141 |
+| FIND_VALUE_REQUEST | JSON | 74 | 2.287 | 3.116 |
+| FIND_VALUE_REQUEST | BINARY | 68 | 0.689 | 0.498 |
+| NODE_RECORD | JSON | 416 | 5.435 | 7.994 |
+| NODE_RECORD | BINARY | 308 | 1.988 | 2.388 |
 
 ## Qualitative comparison
 

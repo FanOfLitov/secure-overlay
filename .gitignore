@@ -55,3 +55,5 @@ identity-public.key
 
 frontend/node_modules/
 frontend/dist/
+experiments/final-*.log
+experiments/run-manifest.json
