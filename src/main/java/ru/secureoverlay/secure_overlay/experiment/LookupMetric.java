@@ -12,6 +12,10 @@ public record LookupMetric(
 
         String targetNodeId,
 
+        boolean targetKnownBefore,
+
+        boolean intermediateUsed,
+
         boolean success,
 
         long latencyMs,

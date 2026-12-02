@@ -29,6 +29,8 @@ public final class CsvMetricsWriter {
                         + "run,"
                         + "source_node_id,"
                         + "target_node_id,"
+                        + "target_known_before,"
+                        + "intermediate_used,"
                         + "success,"
                         + "latency_ms,"
                         + "rpc_count,"
@@ -58,30 +60,35 @@ public final class CsvMetricsWriter {
 
             csv.append(",");
 
-            csv.append(metric.targetNodeId()
-            );
+            csv.append(metric.targetNodeId());
 
             csv.append(",");
 
-            csv.append(metric.success()
-            );
+            csv.append(metric.targetKnownBefore());
 
             csv.append(",");
 
-            csv.append(metric.latencyMs()
-            );
+            csv.append(metric.intermediateUsed());
 
             csv.append(",");
 
-            csv.append(metric.rpcCount()
-            );
+            csv.append(metric.success());
 
             csv.append(",");
 
-            csv.append(metric.iterations()
-            );
+            csv.append(metric.latencyMs());
+
+            csv.append(",");
+
+            csv.append(metric.rpcCount());
+
+            csv.append(",");
+
+            csv.append(metric.iterations());
 
             csv.append("\n");
+
+
         }
 
 

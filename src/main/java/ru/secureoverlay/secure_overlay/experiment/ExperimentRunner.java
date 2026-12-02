@@ -90,16 +90,6 @@ public class ExperimentRunner {
             cluster.start();
 
 
-            /*
-             * =======================================
-             * NORMAL / CONVERGENCE PHASE
-             * =======================================
-             *
-             * 30 обычных lookup одновременно
-             * являются рабочей нагрузкой,
-             * после которой снимаем финальный
-             * routing-table snapshot.
-             */
             metrics.addAll(
                     runLookups(
                             cluster,
@@ -126,11 +116,6 @@ public class ExperimentRunner {
                     );
 
 
-            /*
-             * =======================================
-             * FAILURE PHASE
-             * =======================================
-             */
 
             int failedNode =
                     6;
@@ -180,18 +165,42 @@ public class ExperimentRunner {
 
 
         Random random =
-                new Random(
-                        seed
-                );
+                new Random(seed);
 
 
         List<ExperimentNode> alive =
                 cluster.aliveNodes();
 
 
-        for (int run = 1;
-             run <= count;
-             run++) {
+        /*
+         * Нам нужны ровно count контрольных lookup,
+         * причём target НЕ должен быть известен
+         * source до начала поиска.
+         */
+        int attempts =
+                0;
+
+
+        int maxAttempts =
+                count * 500;
+
+
+        while (result.size() < count) {
+
+            attempts++;
+
+
+            if (attempts > maxAttempts) {
+
+                throw new IllegalStateException(
+                        "Cannot find enough control lookup pairs "
+                                + "with target absent from source routing table: "
+                                + result.size()
+                                + "/"
+                                + count
+                );
+            }
+
 
             ExperimentNode source =
                     alive.get(
@@ -201,19 +210,50 @@ public class ExperimentRunner {
                     );
 
 
-            ExperimentNode target;
+            ExperimentNode target =
+                    alive.get(
+                            random.nextInt(
+                                    alive.size()
+                            )
+                    );
 
 
-            do {
+            if (source == target) {
 
-                target =
-                        alive.get(
-                                random.nextInt(
-                                        alive.size()
-                                )
-                        );
+                continue;
+            }
 
-            } while (source == target);
+
+            /*
+             * ==========================================
+             * REQUIRED PRECONDITION:
+             *
+             * target отсутствует в routing table
+             * инициатора ДО lookup.
+             * ==========================================
+             */
+
+            boolean targetKnownBefore =
+                    source.routingTable()
+                            .getBucket(
+                                    source.routingTable()
+                                            .bucketIndexFor(
+                                                    target.nodeId()
+                                            )
+                            )
+                            .contains(
+                                    target.nodeId()
+                            );
+
+
+            /*
+             * Такой lookup не подходит для
+             * контрольной выборки E6-3/E6-4.
+             */
+            if (targetKnownBefore) {
+
+                continue;
+            }
 
 
             long start =
@@ -245,9 +285,23 @@ public class ExperimentRunner {
                         new LookupMetric(
                                 topology.name(),
                                 scenario,
-                                run,
+                                result.size() + 1,
                                 shortId(source),
                                 shortId(target),
+
+                                /*
+                                 * Всегда false для
+                                 * контрольной выборки.
+                                 */
+                                false,
+
+                                /*
+                                 * RPC не завершился успешно,
+                                 * но попытка обращения
+                                 * к intermediate была.
+                                 */
+                                true,
+
                                 false,
                                 latency,
                                 0,
@@ -278,13 +332,35 @@ public class ExperimentRunner {
                             );
 
 
+            /*
+             * Так как target отсутствовал у source,
+             * поиск обязан выполнить хотя бы один RPC
+             * к промежуточному DHT peer.
+             */
+            boolean intermediateUsed =
+                    lookupResult.rpcCount()
+                            > 0;
+
+
+            if (!intermediateUsed) {
+
+                throw new IllegalStateException(
+                        "Lookup violated DHT experiment condition: "
+                                + "target was absent before lookup, "
+                                + "but no intermediate RPC was executed"
+                );
+            }
+
+
             result.add(
                     new LookupMetric(
                             topology.name(),
                             scenario,
-                            run,
+                            result.size() + 1,
                             shortId(source),
                             shortId(target),
+                            false,
+                            true,
                             success,
                             latency,
                             lookupResult.rpcCount(),
