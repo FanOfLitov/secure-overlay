@@ -190,11 +190,7 @@ public class ReplicationService {
         }
 
 
-        return new ReplicationResult(
-                holders.size(),
-                successful,
-                replicationFactor
-        );
+        return new ReplicationResult(holders.size(), successful, required);
     }
 
 

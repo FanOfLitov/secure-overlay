@@ -112,6 +112,12 @@ public final class PeerIdentityBinding {
     }
 
 
+    public static NodeId localNodeId(SSLSession session) throws SSLPeerUnverifiedException {
+        Certificate[] local = session.getLocalCertificates();
+        if (local == null || local.length == 0) throw new SSLPeerUnverifiedException("Local TLS identity missing");
+        return nodeIdFor(local[0].getPublicKey());
+    }
+
     public static void verify(
             SSLSession session,
             NodeId expectedNodeId

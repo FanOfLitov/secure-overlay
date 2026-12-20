@@ -15,23 +15,16 @@ import java.util.UUID;
 public class TunnelRpcClient {
 
     private final SocketFactory socketFactory;
+    private final int socketTimeoutMs;
 
-
-    public TunnelRpcClient() {
-
-        this(
-                SocketFactory.getDefault()
-        );
+    public TunnelRpcClient(SocketFactory socketFactory) { this(socketFactory,5000); }
+    public TunnelRpcClient(SocketFactory socketFactory,int socketTimeoutMs) {
+        if (!(socketFactory instanceof javax.net.ssl.SSLSocketFactory)) throw new IllegalArgumentException("TLS socket factory required");
+        if(socketTimeoutMs<=0) throw new IllegalArgumentException("socketTimeoutMs");
+        this.socketFactory=socketFactory; this.socketTimeoutMs=socketTimeoutMs;
     }
 
 
-    public TunnelRpcClient(
-            SocketFactory socketFactory
-    ) {
-
-        this.socketFactory =
-                socketFactory;
-    }
 
 
     public TunnelBuildResponse build(
@@ -251,9 +244,7 @@ public class TunnelRpcClient {
                              expectedPeerNodeId
                      )) {
 
-            socket.setSoTimeout(
-                    5000
-            );
+            socket.setSoTimeout(socketTimeoutMs);
 
 
             Frame request =
@@ -301,81 +292,8 @@ public class TunnelRpcClient {
     }
 
 
-    private Socket createSocket(
-            String host,
-            int port,
-            NodeId expectedPeerNodeId
-    ) throws IOException {
-
-        Socket socket =
-                socketFactory.createSocket(
-                        host,
-                        port
-                );
-
-
-        if (socket
-                instanceof SSLSocket sslSocket) {
-
-            try {
-
-                sslSocket.setEnabledProtocols(
-                        new String[]{
-                                "TLSv1.3"
-                        }
-                );
-
-
-                sslSocket.startHandshake();
-
-
-                NodeId actualPeerNodeId =
-                        PeerIdentityBinding
-                                .peerNodeId(
-                                        sslSocket
-                                                .getSession()
-                                );
-
-
-                System.out.println(
-                        "[TLS] Tunnel peer NodeID="
-                                + actualPeerNodeId
-                                .toHex()
-                );
-
-
-                if (expectedPeerNodeId != null) {
-
-                    PeerIdentityBinding.verify(
-                            sslSocket.getSession(),
-                            expectedPeerNodeId
-                    );
-
-
-                    System.out.println(
-                            "[TLS] Tunnel peer identity verified: "
-                                    + expectedPeerNodeId
-                                    .toHex()
-                    );
-                }
-
-
-            } catch (Exception e) {
-
-                try {
-                    socket.close();
-                } catch (IOException ignored) {
-                }
-
-
-                throw new IOException(
-                        "Cannot verify TLS tunnel peer identity",
-                        e
-                );
-            }
-        }
-
-
-        return socket;
+    private Socket createSocket(String host, int port, NodeId expectedPeerNodeId) throws IOException {
+        return PeerSocketConnector.connect(socketFactory, host, port,
+                expectedPeerNodeId, socketTimeoutMs);
     }
 }

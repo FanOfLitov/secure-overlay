@@ -12,6 +12,9 @@ import java.io.IOException;
 
 public interface DhtRpc {
 
+    /** Algorithm-only fixtures need not perform a network identity check. */
+    default boolean requiresTargetVerification() { return false; }
+
     boolean ping(
             String host,
             int port

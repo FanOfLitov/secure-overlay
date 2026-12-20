@@ -118,7 +118,7 @@ public class ExperimentRunner {
 
 
             int failedNode =
-                    6;
+                    Math.min(6, cluster.size()-1);
 
 
             cluster.stopNode(
@@ -281,35 +281,8 @@ public class ExperimentRunner {
                                 / 1_000_000;
 
 
-                result.add(
-                        new LookupMetric(
-                                topology.name(),
-                                scenario,
-                                result.size() + 1,
-                                shortId(source),
-                                shortId(target),
-
-                                /*
-                                 * Всегда false для
-                                 * контрольной выборки.
-                                 */
-                                false,
-
-                                /*
-                                 * RPC не завершился успешно,
-                                 * но попытка обращения
-                                 * к intermediate была.
-                                 */
-                                true,
-
-                                false,
-                                latency,
-                                0,
-                                0
-                        )
-                );
-
-
+                result.add(new LookupMetric(topology.name(), scenario, result.size()+1,
+                        source.nodeId().toHex(), target.nodeId().toHex(), false, false, false, latency, 0, 0));
                 continue;
             }
 
@@ -323,7 +296,7 @@ public class ExperimentRunner {
 
 
             boolean success =
-                    lookupResult.isFound()
+                    lookupResult.isFound() && lookupResult.targetIdentityVerified()
                             && lookupResult
                             .found()
                             .nodeId()
@@ -338,18 +311,7 @@ public class ExperimentRunner {
              * к промежуточному DHT peer.
              */
             boolean intermediateUsed =
-                    lookupResult.rpcCount()
-                            > 0;
-
-
-            if (!intermediateUsed) {
-
-                throw new IllegalStateException(
-                        "Lookup violated DHT experiment condition: "
-                                + "target was absent before lookup, "
-                                + "but no intermediate RPC was executed"
-                );
-            }
+                    !lookupResult.intermediateNodeIds().isEmpty();
 
 
             result.add(
@@ -357,14 +319,15 @@ public class ExperimentRunner {
                             topology.name(),
                             scenario,
                             result.size() + 1,
-                            shortId(source),
-                            shortId(target),
+                            source.nodeId().toHex(),
+                            target.nodeId().toHex(),
                             false,
-                            true,
+                            intermediateUsed,
                             success,
                             latency,
                             lookupResult.rpcCount(),
-                            lookupResult.iterations()
+                            lookupResult.iterations(),
+                        String.join(";", lookupResult.intermediateNodeIds()), lookupResult.targetIdentityVerified()
                     )
             );
         }

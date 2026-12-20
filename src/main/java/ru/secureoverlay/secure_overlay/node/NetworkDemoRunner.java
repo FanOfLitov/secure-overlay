@@ -3,72 +3,37 @@ package ru.secureoverlay.secure_overlay.node;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import ru.secureoverlay.secure_overlay.transport.TcpClient;
-import ru.secureoverlay.secure_overlay.transport.TcpServer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-
+import ru.secureoverlay.secure_overlay.config.OverlayProperties;
+import ru.secureoverlay.secure_overlay.dht.Contact;
+import ru.secureoverlay.secure_overlay.identity.NodeId;
 import java.nio.file.Path;
-
-import ru.secureoverlay.secure_overlay.dht.RoutingTable;
-import ru.secureoverlay.secure_overlay.identity.IdentityService;
-import ru.secureoverlay.secure_overlay.identity.NodeIdentity;
-
+import java.time.Instant;
 
 @Component
-@ConditionalOnProperty(
-        name = "overlay.enabled",
-        havingValue = "true"
-)
+@ConditionalOnProperty(name="overlay.enabled", havingValue="true")
 public class NetworkDemoRunner implements CommandLineRunner {
-
-    @Value("${overlay.mode:server}")
-    private String mode;
-
-    @Value("${overlay.host:127.0.0.1}")
-    private String host;
-
-    @Value("${overlay.port:9001}")
-    private int port;
-
-    @Override
-    public void run(String... args) {
-
-        if ("server".equalsIgnoreCase(mode)) {
-
-            IdentityService identityService =
-                    new IdentityService();
-
-            NodeIdentity identity =
-                    identityService.loadOrCreate(
-                            Path.of(
-                                    "data/node-" + port
-                            )
-                    );
-
-            RoutingTable routingTable =
-                    new RoutingTable(
-                            identity.nodeId(),
-                            3
-                    );
-
-            TcpServer server =
-                    new TcpServer(
-                            port,
-                            routingTable
-                    );
-
-            server.start();
-
-        } else if ("client".equalsIgnoreCase(mode)) {
-
-            TcpClient client = new TcpClient(host, port);
-            client.start();
-
-        } else {
-
-            System.err.println(
-                    "Unknown overlay mode: " + mode
-            );
+    private final OverlayProperties config;
+    @Value("${overlay.mode:server}") private String mode;
+    @Value("${overlay.host:127.0.0.1}") private String host;
+    @Value("${overlay.peer-node-id:}") private String peerId;
+    @Value("${overlay.peer-port:9001}") private int peerPort;
+    public NetworkDemoRunner(OverlayProperties config) { this.config = config; }
+    @Override public void run(String... args) throws Exception {
+        Path state = config.getStateDirectory().isBlank()
+                ? Path.of("data", "node-" + config.getPort()) : Path.of(config.getStateDirectory());
+        try (OverlayNode node = new OverlayNode(config, state)) {
+            node.start();
+            if ("server".equalsIgnoreCase(mode)) {
+                if (!peerId.isBlank()) node.join(new Contact(NodeId.fromHex(peerId), host, peerPort, Instant.now()));
+                System.out.println("[NODE] listening identity=" + node.contact().nodeId());
+                node.awaitStop();
+            } else if ("client".equalsIgnoreCase(mode)) {
+                if (peerId.isBlank()) throw new IllegalArgumentException("--overlay.peer-node-id is required");
+                if (!node.rpc().ping(new Contact(NodeId.fromHex(peerId), host, peerPort, Instant.now())))
+                    throw new IllegalStateException("Authenticated PING failed");
+                System.out.println("[NODE] authenticated PING/PONG successful");
+            } else throw new IllegalArgumentException("Unknown overlay mode: " + mode);
         }
     }
 }

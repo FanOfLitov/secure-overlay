@@ -32,6 +32,7 @@ public final class ConvergenceExperimentRunner {
                 new ArrayList<>();
 
 
+        boolean allConverged = true;
         for (ExperimentTopology topology :
                 ExperimentTopology.values()) {
 
@@ -48,8 +49,6 @@ public final class ConvergenceExperimentRunner {
 
                 long seed =
                         910_000L
-                                + topology.ordinal()
-                                * 10_000L
                                 + run;
 
 
@@ -78,20 +77,16 @@ public final class ConvergenceExperimentRunner {
                                      topology
                              )) {
 
+                    long started=System.nanoTime();
                     cluster.start();
 
 
-                    all.addAll(
-                            ConvergenceSupport
-                                    .awaitConvergence(
-                                            cluster,
-                                            topology,
-                                            run,
-                                            seed,
-                                            MAX_ROUNDS,
-                                            CONTROL_LOOKUPS
-                                    )
-                    );
+                    var rows = ConvergenceSupport.awaitConvergence(cluster, topology, run, seed, MAX_ROUNDS, CONTROL_LOOKUPS, started);
+                    all.addAll(rows);
+                    java.nio.file.Files.writeString(cluster.stateRoot().resolve("convergence-run.txt"),
+                            "topology="+topology+"\nrun="+run+"\nseed="+seed+"\ncontrolLookups="+CONTROL_LOOKUPS+"\n");
+                    if (!rows.getLast().converged()) allConverged = false;
+                    ConvergenceMetricsWriter.write(Path.of("experiments", "convergence-results.csv"), all);
                 }
             }
         }
@@ -117,6 +112,7 @@ public final class ConvergenceExperimentRunner {
                         + output
                         .toAbsolutePath()
         );
+        if (!allConverged) throw new IllegalStateException("At least one cold-start run failed the convergence criterion; see CSV");
     }
 
 

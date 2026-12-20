@@ -4,6 +4,7 @@ import ru.secureoverlay.secure_overlay.dht.Contact;
 import ru.secureoverlay.secure_overlay.tunnel.rpc.TunnelAck;
 
 import java.util.List;
+import java.util.UUID;
 
 public class ResilientTunnelClient {
 
@@ -38,6 +39,8 @@ public class ResilientTunnelClient {
             );
         }
 
+        if (!primaryRoute.getLast().nodeId().equals(backupRoute.getLast().nodeId()))
+            throw new IllegalArgumentException("Recovery route must preserve destination");
         this.tunnelClient =
                 tunnelClient;
 
@@ -85,6 +88,7 @@ public class ResilientTunnelClient {
         }
 
 
+        UUID messageId = UUID.randomUUID();
         long sendStarted =
                 System.nanoTime();
 
@@ -97,6 +101,7 @@ public class ResilientTunnelClient {
             TunnelAck ack =
                     tunnelClient.send(
                             activeTunnel,
+                            messageId,
                             payload
                     );
 
@@ -152,6 +157,7 @@ public class ResilientTunnelClient {
             TunnelAck retry =
                     tunnelClient.send(
                             replacement,
+                            messageId,
                             payload
                     );
 

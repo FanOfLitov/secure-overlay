@@ -94,3 +94,11 @@ tasks.register<JavaExec>("runConvergenceExperiment") {
         "ru.secureoverlay.secure_overlay.experiment.ConvergenceExperimentRunner"
     )
 }
+
+
+tasks.register<JavaExec>("runPropertyExperiments") {
+    group = "verification"
+    description = "Run real-node holder failure and configurable relay-count experiments"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("ru.secureoverlay.secure_overlay.experiment.PropertyExperimentRunner")
+}

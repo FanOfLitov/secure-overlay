@@ -32,10 +32,12 @@ public class ConnectionHandler
 
     private static final byte SUPPORTED_VERSION = 1;
 
-    private static final int FIND_NODE_LIMIT = 3;
+    private final int findNodeLimit;
+    private final int socketTimeoutMs;
 
 
     private final Socket socket;
+    private NodeId authenticatedPeer;
 
     private final RoutingTable routingTable;
 
@@ -45,48 +47,31 @@ public class ConnectionHandler
 
     private final TunnelService tunnelService;
 
-    public ConnectionHandler(
-            Socket socket,
-            RoutingTable routingTable,
-            DhtStorageService storageService,
-            ReplayGuard replayGuard,
-            TunnelService tunnelService
-    ) {
-
+    public ConnectionHandler(Socket socket, RoutingTable routingTable, DhtStorageService storageService,
+                             ReplayGuard replayGuard, TunnelService tunnelService, int findNodeLimit, int socketTimeoutMs) {
+        this.findNodeLimit = findNodeLimit;
+        this.socketTimeoutMs = socketTimeoutMs;
         this.socket = socket;
         this.routingTable = routingTable;
         this.storageService = storageService;
         this.replayGuard = replayGuard;
         this.tunnelService = tunnelService;
     }
-    public ConnectionHandler(
-            Socket socket,
-            RoutingTable routingTable,
-            DhtStorageService storageService
-    ) {
-
-        this(
-                socket,
-                routingTable,
-                storageService,
-                new ReplayGuard(
-                        java.time.Duration.ofMinutes(5)
-                ),
-                new TunnelService(
-                        new TunnelRpcClient(),
-                        new TunnelStateStore()
-                )
-        );
-    }
-
-
     @Override
     public void run() {
 
         try (socket) {
 
-            socket.setSoTimeout(5000);
-
+            socket.setSoTimeout(socketTimeoutMs);
+            if (!(socket instanceof javax.net.ssl.SSLSocket tls)) throw new IOException("Plain TCP rejected");
+            tls.startHandshake();
+            authenticatedPeer = ru.secureoverlay.secure_overlay.security.tls.PeerIdentityBinding.peerNodeId(tls.getSession());
+            byte[] sender = tls.getInputStream().readNBytes(NodeId.LENGTH_BYTES);
+            byte[] receiver = tls.getInputStream().readNBytes(NodeId.LENGTH_BYTES);
+            if (sender.length != NodeId.LENGTH_BYTES || receiver.length != NodeId.LENGTH_BYTES
+                    || !authenticatedPeer.equals(new NodeId(sender)) || !routingTable.localNodeId().equals(new NodeId(receiver)))
+                throw new IOException("TLS identity preface mismatch");
+            System.out.println("[TLS] authenticated incoming peer=" + authenticatedPeer + " protocol=" + tls.getSession().getProtocol());
 
             FrameDecoder decoder =  new FrameDecoder();
 
@@ -251,12 +236,18 @@ public class ConnectionHandler
                 );
 
 
+        // A listening endpoint is an address hint bound to the TLS-authenticated sender.
+        // All outgoing uses of that hint still require an exact TLS NodeID pin.
+        if (findRequest.listenPort() > 0 && findRequest.listenPort() <= 65535) {
+            routingTable.addOrRefresh(new ru.secureoverlay.secure_overlay.dht.Contact(authenticatedPeer,
+                    socket.getInetAddress().getHostAddress(), findRequest.listenPort(), java.time.Instant.now()));
+        }
         NodeId target = NodeId.fromHex(findRequest.targetNodeId());
 
 
         FindNodeService findNodeService = new FindNodeService(
                         routingTable,
-                        FIND_NODE_LIMIT
+                        findNodeLimit
                 );
 
 
@@ -343,26 +334,8 @@ public class ConnectionHandler
 
 
         else if (storeRequest.containsLegacyRecord()) {
-
-            System.out.println(
-                    "[HANDLER] STORE legacy key="
-                            + storeRequest
-                            .record()
-                            .key()
-            );
-
-
-            StoreResult result = storageService.store(
-                            storeRequest.record()
-                    );
-
-
-            response = new StoreResponse(
-                            result.stored(),
-                            result.reason()
-                    );
+            response = new StoreResponse(false, "LEGACY_RECORD_NOT_SUPPORTED");
         }
-
 
 
         else {
@@ -468,9 +441,7 @@ public class ConnectionHandler
 
 
         TunnelBuildResponse response =
-                tunnelService.handleBuild(
-                        build
-                );
+                tunnelService.handleBuild(build, authenticatedPeer);
 
 
         FrameType type =
@@ -508,9 +479,7 @@ public class ConnectionHandler
 
 
         TunnelAck ack =
-                tunnelService.handleData(
-                        data
-                );
+                tunnelService.handleData(data, authenticatedPeer);
 
 
         send(
@@ -541,16 +510,14 @@ public class ConnectionHandler
                 );
 
 
-        tunnelService.close(
-                tunnelId
-        );
+        boolean closed = tunnelService.close(tunnelId, authenticatedPeer);
 
 
         TunnelAck ack =
                 new TunnelAck(
                         tunnelId,
-                        true,
-                        "CLOSED"
+                        closed,
+                        closed ? "CLOSED" : "UNAUTHORIZED_OR_UNKNOWN_TUNNEL"
                 );
 
 

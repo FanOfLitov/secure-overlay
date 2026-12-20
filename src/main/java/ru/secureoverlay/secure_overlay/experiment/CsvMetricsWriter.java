@@ -34,7 +34,7 @@ public final class CsvMetricsWriter {
                         + "success,"
                         + "latency_ms,"
                         + "rpc_count,"
-                        + "iterations\n"
+                        + "iterations,intermediate_node_ids,target_identity_verified\n"
         );
 
 
@@ -86,6 +86,7 @@ public final class CsvMetricsWriter {
 
             csv.append(metric.iterations());
 
+            csv.append(",").append(metric.intermediateNodeIds()).append(",").append(metric.targetIdentityVerified());
             csv.append("\n");
 
 

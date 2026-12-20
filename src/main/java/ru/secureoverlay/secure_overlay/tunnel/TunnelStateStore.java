@@ -1,123 +1,45 @@
 package ru.secureoverlay.secure_overlay.tunnel;
-
 import ru.secureoverlay.secure_overlay.dht.Contact;
-
 import javax.crypto.SecretKey;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.security.MessageDigest;
 
+/** Node-lifetime tunnel state and application history; history survives TCP and tunnel replacement. */
 public class TunnelStateStore {
-
-    /*
-     * Для relay:
-     * tunnelId -> next hop
-     */
-    private final ConcurrentHashMap<UUID, Contact>
-            nextHops =
-            new ConcurrentHashMap<>();
-
-
-    /*
-     * Для destination:
-     * tunnelId -> end-to-end AES key
-     */
-    private final ConcurrentHashMap<UUID, SecretKey>
-            endpointKeys =
-            new ConcurrentHashMap<>();
-
-
-    private final ConcurrentHashMap<UUID, byte[]>
-            receivedMessages =
-            new ConcurrentHashMap<>();
-
-
-    public void putNextHop(
-            UUID tunnelId,
-            Contact contact
-    ) {
-
-        nextHops.put(
-                tunnelId,
-                contact
-        );
+    public record Endpoint(SecretKey key, String sender) {}
+    private record MessageKey(String sender, UUID id) {}
+    private record Delivery(UUID tunnel, byte[] payload) {}
+    public enum DeliveryResult { NEW, DUPLICATE, CONFLICT, FULL }
+    private final Map<UUID,ru.secureoverlay.secure_overlay.identity.NodeId> previousHops=new ConcurrentHashMap<>();
+    private final Map<UUID,Contact> nextHops=new ConcurrentHashMap<>();
+    private final Map<UUID,Endpoint> endpoints=new ConcurrentHashMap<>();
+    private final Set<UUID> builds=ConcurrentHashMap.newKeySet();
+    private final Map<MessageKey,Delivery> history=new LinkedHashMap<>();
+    private final Map<UUID,byte[]> latest=new HashMap<>();
+    private static final int MAX_HISTORY=10000;
+    public synchronized boolean reserve(UUID id) {
+        if (builds.size()>=MAX_HISTORY) return false;
+        return builds.add(id);
     }
-
-
-    public Contact getNextHop(
-            UUID tunnelId
-    ) {
-
-        return nextHops.get(
-                tunnelId
-        );
+    public void putPrevious(UUID id,ru.secureoverlay.secure_overlay.identity.NodeId peer) { previousHops.put(id,peer); }
+    public boolean isPrevious(UUID id,ru.secureoverlay.secure_overlay.identity.NodeId peer) { return peer!=null && peer.equals(previousHops.get(id)); }
+    public void putNextHop(UUID id, Contact contact) { nextHops.put(id,contact); }
+    public Contact getNextHop(UUID id) { return nextHops.get(id); }
+    public void putEndpoint(UUID id, SecretKey key, String sender) { endpoints.put(id,new Endpoint(key,sender)); }
+    public Endpoint endpoint(UUID id) { return endpoints.get(id); }
+    public SecretKey getEndpointKey(UUID id) { Endpoint e=endpoints.get(id); return e==null?null:e.key(); }
+    public synchronized DeliveryResult deliver(UUID tunnel,String sender,UUID message,byte[] payload) {
+        MessageKey key=new MessageKey(sender,message); Delivery existing=history.get(key);
+        if(existing!=null) return MessageDigest.isEqual(existing.payload(),payload)?DeliveryResult.DUPLICATE:DeliveryResult.CONFLICT;
+        if(history.size()>=MAX_HISTORY) return DeliveryResult.FULL;
+        history.put(key,new Delivery(tunnel,payload.clone())); latest.put(tunnel,payload.clone());
+        return DeliveryResult.NEW;
     }
-
-
-    public void putEndpointKey(
-            UUID tunnelId,
-            SecretKey key
-    ) {
-
-        endpointKeys.put(
-                tunnelId,
-                key
-        );
+    public synchronized int messageCount() { return history.size(); }
+    public synchronized byte[] getReceivedMessage(UUID id) { byte[] b=latest.get(id); return b==null?null:b.clone(); }
+    public synchronized byte[] getReceivedMessage(String sender,UUID message) {
+        Delivery d=history.get(new MessageKey(sender,message)); return d==null?null:d.payload().clone();
     }
-
-
-    public SecretKey getEndpointKey(
-            UUID tunnelId
-    ) {
-
-        return endpointKeys.get(
-                tunnelId
-        );
-    }
-
-
-    public void storeReceivedMessage(
-            UUID tunnelId,
-            byte[] message
-    ) {
-
-        receivedMessages.put(
-                tunnelId,
-                message.clone()
-        );
-    }
-
-
-    public byte[] getReceivedMessage(
-            UUID tunnelId
-    ) {
-
-        byte[] value =
-                receivedMessages.get(
-                        tunnelId
-                );
-
-        if (value == null) {
-            return null;
-        }
-
-        return value.clone();
-    }
-
-
-    public void remove(
-            UUID tunnelId
-    ) {
-
-        nextHops.remove(
-                tunnelId
-        );
-
-        endpointKeys.remove(
-                tunnelId
-        );
-
-        receivedMessages.remove(
-                tunnelId
-        );
-    }
+    public void remove(UUID id) { nextHops.remove(id); endpoints.remove(id); previousHops.remove(id); /* Keep tombstone and message history. */ }
 }

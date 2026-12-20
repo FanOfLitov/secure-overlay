@@ -2,154 +2,51 @@ package ru.secureoverlay.secure_overlay.tunnel;
 
 import ru.secureoverlay.secure_overlay.dht.Contact;
 import ru.secureoverlay.secure_overlay.dht.rpc.ContactMapper;
+import ru.secureoverlay.secure_overlay.identity.NodeIdentity;
 import ru.secureoverlay.secure_overlay.transport.TunnelRpcClient;
 import ru.secureoverlay.secure_overlay.tunnel.rpc.*;
-
-import javax.crypto.SecretKey;
-import java.security.KeyPair;
-import java.security.PublicKey;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
+import java.nio.ByteBuffer;
 
 public class TunnelClient {
-
     private final TunnelRpcClient rpc;
-
-
-    public TunnelClient(TunnelRpcClient rpc
-    ) {
-
-        this.rpc = rpc;
+    private final NodeIdentity identity;
+    private final int relayCount;
+    public TunnelClient(TunnelRpcClient rpc, NodeIdentity identity, int relayCount) {
+        this.rpc=Objects.requireNonNull(rpc); this.identity=Objects.requireNonNull(identity); this.relayCount=relayCount;
+        if(relayCount<2) throw new IllegalArgumentException("At least two relays required");
     }
-
-
     public BuiltTunnel build(List<Contact> route) throws Exception {
-
-        /*
-         * Минимум:
-         *
-         * relay1
-         * relay2
-         * destination
-         *
-         * => два relay.
-         */
-        if (route == null || route.size() < 3) {
-
-            throw new IllegalArgumentException("Tunnel requires at least 2 relays and destination");
-        }
-
-
-        UUID tunnelId = UUID.randomUUID();
-
-
-        KeyPair initiatorEphemeral = TunnelCrypto.generateEphemeralKeyPair();
-
-
-        Contact entry = route.get(0);
-
-
-        List<Contact> remaining = route.subList(1, route.size()
-                );
-
-
-        TunnelBuildRequest request = new TunnelBuildRequest(tunnelId,
-
-                        TunnelCrypto.encodePublicKey(
-                                initiatorEphemeral
-                                        .getPublic()
-                        ),
-
-                        remaining.stream()
-                                .map(
-                                        ContactMapper::toDto
-                                )
-                                .toList()
-                );
-
-
-        TunnelBuildResponse response = rpc.build(
-                        entry,
-                        request
-                );
-
-
-        if (!response.built()) {throw new IllegalStateException(
-                    "Tunnel build failed: "
-                            + response.reason()
-            );
-        }
-
-
-        PublicKey destinationPublic =
-                TunnelCrypto.decodePublicKey(
-                        response
-                                .destinationEphemeralPublicKey()
-                );
-
-
-        SecretKey key =
-                TunnelCrypto.deriveKey(
-                        initiatorEphemeral,
-                        destinationPublic,
-                        tunnelId
-                );
-
-
-        return new BuiltTunnel(
-                tunnelId,
-                entry,
-                key
-        );
+        if(route==null || route.size()!=relayCount+1) throw new IllegalArgumentException("Route must match configured relay count");
+        UUID id=UUID.randomUUID();
+        var ephemeral=TunnelCrypto.generateEphemeralKeyPair();
+        var request=TunnelAuthentication.signRequest(identity,id,TunnelCrypto.encodePublicKey(ephemeral.getPublic()),
+                route.stream().map(ContactMapper::toDto).toList());
+        System.out.printf("[ROUTE] tunnel=%s policy=configured-route relays=%d hops=%s%n",id,relayCount,
+                route.stream().map(c->c.nodeId().toHex()).toList());
+        TunnelBuildResponse response=rpc.build(route.getFirst(),request);
+        TunnelAuthentication.verifyResponse(request,response);
+        var key=TunnelCrypto.deriveKey(ephemeral,TunnelCrypto.decodePublicKey(response.destinationEphemeralPublicKey()),id);
+        return new BuiltTunnel(id,route.getFirst(),key);
     }
-
-
-    public TunnelAck send(
-            BuiltTunnel tunnel,
-            byte[] plaintext
-    ) throws Exception {
-
-        EncryptedTunnelPayload encrypted =
-                TunnelCrypto.encrypt(
-                        tunnel.key(),
-                        tunnel.tunnelId(),
-                        plaintext
-                );
-
-
-        TunnelDataRequest request =
-                new TunnelDataRequest(
-                        tunnel.tunnelId(),
-                        encrypted
-                );
-
-
-        return rpc.sendData(
-                tunnel.entryRelay(),
-                request
-        );
+    public TunnelAck send(BuiltTunnel tunnel, byte[] plaintext) throws Exception {
+        return send(tunnel,UUID.randomUUID(),plaintext);
     }
-
-    public TunnelBuildMetric buildMeasured(
-            List<Contact> route
-    ) throws Exception {
-
-        long started =
-                System.nanoTime();
-
-        BuiltTunnel tunnel =
-                build(route);
-
-        long elapsedMs =
-                (
-                        System.nanoTime()
-                                - started
-                )
-                        / 1_000_000;
-
-        return new TunnelBuildMetric(
-                tunnel,
-                elapsedMs
-        );
+    public TunnelAck send(BuiltTunnel tunnel, UUID messageId, byte[] plaintext) throws Exception {
+        TunnelDataRequest request=prepareMessage(tunnel,messageId,plaintext);
+        TunnelAck ack=rpc.sendData(tunnel.entryRelay(),request);
+        if (ack.delivered()) TunnelAuthentication.verifyAck(tunnel.key(),tunnel.tunnelId(),messageId,ack);
+        return ack;
+    }
+    public TunnelDataRequest prepareMessage(BuiltTunnel tunnel, UUID messageId, byte[] plaintext) {
+        Objects.requireNonNull(messageId); Objects.requireNonNull(plaintext);
+        // UUID is inside AES-GCM authenticated ciphertext, independent of the outer frame UUID.
+        byte[] body=ByteBuffer.allocate(16+plaintext.length).putLong(messageId.getMostSignificantBits())
+                .putLong(messageId.getLeastSignificantBits()).put(plaintext).array();
+        return new TunnelDataRequest(tunnel.tunnelId(),TunnelCrypto.encrypt(tunnel.key(),tunnel.tunnelId(),body));
+    }
+    public TunnelBuildMetric buildMeasured(List<Contact> route) throws Exception {
+        long start=System.nanoTime(); BuiltTunnel tunnel=build(route);
+        return new TunnelBuildMetric(tunnel,(System.nanoTime()-start)/1_000_000);
     }
 }

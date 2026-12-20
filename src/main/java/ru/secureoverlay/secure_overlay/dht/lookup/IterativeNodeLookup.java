@@ -113,6 +113,7 @@ public class IterativeNodeLookup {
                 new HashSet<>();
 
 
+        List<String> intermediateIds = new ArrayList<>();
         int rpcCount =
                 0;
 
@@ -152,17 +153,22 @@ public class IterativeNodeLookup {
 
 
             if (targetContact != null) {
-
-                return new NodeLookupResult(
-                        targetContact,
-                        closest(
-                                candidates,
-                                target
-                        ),
-                        rpcCount,
-                        iterations
-                );
+                boolean verified = !rpcClient.requiresTargetVerification();
+                if (!verified) {
+                    rpcCount++;
+                    try { verified = rpcClient.ping(targetContact); }
+                    catch (Exception e) {
+                        System.err.println("[LOOKUP] target identity/liveness rejected: " + target);
+                    }
+                }
+                if (verified) {
+                    routingTable.addOrRefresh(targetContact);
+                    return new NodeLookupResult(targetContact, closest(candidates, target), rpcCount, iterations, intermediateIds, rpcClient.requiresTargetVerification());
+                }
+                candidates.remove(target);
+                queried.add(target);
             }
+
 
 
             /*
@@ -207,15 +213,7 @@ public class IterativeNodeLookup {
              */
             if (batch.isEmpty()) {
 
-                return new NodeLookupResult(
-                        null,
-                        closest(
-                                candidates,
-                                target
-                        ),
-                        rpcCount,
-                        iterations
-                );
+                return new NodeLookupResult(null, closest(candidates,target),rpcCount,iterations,intermediateIds,false);
             }
 
 
@@ -293,10 +291,13 @@ public class IterativeNodeLookup {
                     );
 
 
+                    candidates.remove(rpcResult.queriedContact().nodeId());
                     continue;
                 }
 
 
+                if (!rpcResult.queriedContact().nodeId().equals(target)) intermediateIds.add(rpcResult.queriedContact().nodeId().toHex());
+                routingTable.addOrRefresh(rpcResult.queriedContact());
                 FindNodeResponse response = rpcResult.response();
 
 
@@ -342,15 +343,12 @@ public class IterativeNodeLookup {
 
 
 
-                    candidates.putIfAbsent(
-                            discovered.nodeId(),
-                            discovered
-                    );
+                    if (discovered.nodeId().equals(routingTable.localNodeId())) continue;
+                    if (queried.contains(discovered.nodeId()) && !candidates.containsKey(discovered.nodeId())) continue;
+                    candidates.putIfAbsent(discovered.nodeId(), discovered);
 
 
-                    routingTable.addOrRefresh(
-                            discovered
-                    );
+                    if (!rpcClient.requiresTargetVerification()) routingTable.addOrRefresh(discovered);
                 }
             }
         }
@@ -389,34 +387,10 @@ public class IterativeNodeLookup {
     }
 
 
-    /**
-     * Production DhtRpcClient знает ожидаемый
-     * NodeID контакта и выполняет TLS identity
-     * pinning.
-     *
-     * FakeRpc из unit-тестов продолжает работать
-     * через старый интерфейс DhtRpc.
-     */
-    private FindNodeResponse findNode(
-            Contact contact,
-            NodeId target
-    ) throws Exception {
-
-
-
-
-        /*
-         * Fallback нужен для FakeRpc,
-         * ChainRpc, ParallelRpc и других
-         * тестовых реализаций DhtRpc.
-         */
-        return rpcClient.findNode(
-                contact.host(),
-                contact.port(),
-                target
-        );
+    private FindNodeResponse findNode(Contact contact, NodeId target) throws Exception {
+        // Contact carries the expected NodeID; production RPC refuses an unpinned address.
+        return rpcClient.findNode(contact, target);
     }
-
 
     private List<Contact> closest(
             Map<NodeId, Contact> candidates,

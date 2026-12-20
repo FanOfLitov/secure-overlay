@@ -32,6 +32,12 @@ public class SelfSignedPeerTrustManager
 
 
         certificate.checkValidity();
+        try {
+            java.security.KeyFactory.getInstance("Ed25519").generatePublic(
+                    new java.security.spec.X509EncodedKeySpec(certificate.getPublicKey().getEncoded()));
+        } catch (java.security.GeneralSecurityException e) {
+            throw new CertificateException("Peer identity must use Ed25519", e);
+        }
 
 
         try {

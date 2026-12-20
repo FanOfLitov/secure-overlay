@@ -28,7 +28,7 @@ public final class ConvergenceSupport {
             int run,
             long seed,
             int maxRounds,
-            int controlLookups
+            int controlLookups, long start
     ) throws InterruptedException {
 
         if (cluster == null) {
@@ -70,8 +70,7 @@ public final class ConvergenceSupport {
                 -1.0;
 
 
-        long start =
-                System.nanoTime();
+
 
 
         for (int round = 1;
@@ -110,7 +109,7 @@ public final class ConvergenceSupport {
 
 
                     boolean success =
-                            result.isFound()
+                            result.isFound() && result.targetIdentityVerified()
                                     &&
                                     result
                                             .found()
@@ -255,15 +254,8 @@ public final class ConvergenceSupport {
         }
 
 
-        throw new IllegalStateException(
-                "Operational convergence not reached for "
-                        + topology
-                        + ", run="
-                        + run
-                        + " after "
-                        + maxRounds
-                        + " rounds"
-        );
+        return metrics; // Preserve failed runs rather than losing all measurements.
+
     }
 
 

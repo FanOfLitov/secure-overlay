@@ -12,6 +12,8 @@ public class ExperimentCluster
     private final ExperimentTopology topology;
 
     private final ExperimentConfig config;
+    private final java.nio.file.Path stateRoot;
+
 
 
     public ExperimentCluster(
@@ -40,6 +42,11 @@ public class ExperimentCluster
                 topology;
 
 
+        try {
+            java.nio.file.Path base = java.nio.file.Path.of("experiments", "node-state");
+            java.nio.file.Files.createDirectories(base);
+            stateRoot = java.nio.file.Files.createTempDirectory(base, topology.name().toLowerCase() + "-");
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
         for (int i = 0;
              i < config.nodeCount();
              i++) {
@@ -47,9 +54,6 @@ public class ExperimentCluster
             nodes.add(
                     new ExperimentNode(
                             i,
-                            ExperimentNodeIds.forIndex(
-                                    i
-                            ),
                             basePort + i,
 
                             /*
@@ -60,7 +64,7 @@ public class ExperimentCluster
 
                             config.alpha(),
 
-                            config.resultLimit()
+                            config.resultLimit(), stateRoot.resolve("node-" + i)
                     )
             );
         }
@@ -107,6 +111,15 @@ public class ExperimentCluster
         );
 
 
+        try {
+            StringBuilder manifest=new StringBuilder("index,node_id,port,seed_index,k,alpha,result_limit\n");
+            for(int i=0;i<nodes.size();i++) {
+                int seed=topology==ExperimentTopology.STAR?(i==0?-1:0):(i==0?nodes.size()-1:i-1);
+                var n=nodes.get(i);manifest.append(i).append(',').append(n.nodeId().toHex()).append(',').append(n.port()).append(',').append(seed)
+                    .append(',').append(config.bucketCapacity()).append(',').append(config.alpha()).append(',').append(config.resultLimit()).append('\n');
+            }
+            java.nio.file.Files.writeString(stateRoot.resolve("stand.csv"),manifest.toString());
+        } catch(java.io.IOException e) {throw new java.io.UncheckedIOException(e);}
         switch (topology) {
 
             case RING ->
@@ -119,80 +132,12 @@ public class ExperimentCluster
 
 
     private void buildRing() {
-
-        int count =
-                nodes.size();
-
-
-        for (int i = 0;
-             i < count;
-             i++) {
-
-            ExperimentNode current =
-                    nodes.get(i);
-
-
-            ExperimentNode previous =
-                    nodes.get(
-                            (i - 1 + count)
-                                    % count
-                    );
-
-
-            ExperimentNode next =
-                    nodes.get(
-                            (i + 1)
-                                    % count
-                    );
-
-
-            ExperimentNode opposite =
-                    nodes.get(
-                            (i + count / 2)
-                                    % count
-                    );
-
-
-            current.addContact(
-                    previous
-            );
-
-            current.addContact(
-                    next
-            );
-
-            current.addContact(
-                    opposite
-            );
-        }
+        for (int i=1;i<nodes.size();i++) nodes.get(i).join(nodes.get(i-1));
+        nodes.getFirst().join(nodes.getLast());
     }
-
-
     private void buildStar() {
-
-        ExperimentNode hub =
-                nodes.get(0);
-
-
-        for (int i = 1;
-             i < nodes.size();
-             i++) {
-
-            ExperimentNode leaf =
-                    nodes.get(i);
-
-
-            leaf.addContact(
-                    hub
-            );
-
-
-            hub.addContact(
-                    leaf
-            );
-        }
+        for (int i=1;i<nodes.size();i++) nodes.get(i).join(nodes.getFirst());
     }
-
 
     public ExperimentNode get(
             int index
@@ -228,6 +173,8 @@ public class ExperimentCluster
     }
 
 
+    public java.nio.file.Path stateRoot() { return stateRoot; }
+
     public ExperimentConfig config() {
 
         return config;
@@ -253,10 +200,18 @@ public class ExperimentCluster
     @Override
     public void close() {
 
-        for (ExperimentNode node :
-                nodes) {
-
-            node.stop();
-        }
+        for (ExperimentNode node : nodes) node.stop();
+        try {
+            if (!java.nio.file.Files.exists(stateRoot.resolve("stand.csv"))) return;
+            var evidence=java.nio.file.Path.of("experiments","stand-evidence",stateRoot.getFileName().toString());
+            java.nio.file.Files.createDirectories(evidence);
+            for(String file:java.util.List.of("stand.csv","convergence-run.txt")) {
+                var src=stateRoot.resolve(file); if(java.nio.file.Files.exists(src))java.nio.file.Files.copy(src,evidence.resolve(file),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            for(int i=0;i<nodes.size();i++) {
+                var src=stateRoot.resolve("node-"+i).resolve("node.log");
+                if(java.nio.file.Files.exists(src))java.nio.file.Files.copy(src,evidence.resolve("node-"+i+".log"),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch(java.io.IOException e) {throw new java.io.UncheckedIOException(e);}
     }
 }

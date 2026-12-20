@@ -111,6 +111,8 @@ public class RoutingTable {
     }
 
 
+    public NodeId localNodeId() { return localNodeId; }
+
     public int bucketCount() {
 
         return buckets.size();

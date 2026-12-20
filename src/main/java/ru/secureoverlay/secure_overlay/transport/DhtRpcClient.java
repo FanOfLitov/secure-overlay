@@ -16,30 +16,23 @@ import java.util.UUID;
 public class DhtRpcClient implements DhtRpc {
 
     private final SocketFactory socketFactory;
+    private final int socketTimeoutMs;
+    private java.util.function.IntSupplier listenPort = () -> 0;
+    public void setListenPortSupplier(java.util.function.IntSupplier value) { listenPort=java.util.Objects.requireNonNull(value); }
 
-
-    public DhtRpcClient() {
-
-        this(
-                SocketFactory.getDefault()
-        );
+    public DhtRpcClient(SocketFactory socketFactory) { this(socketFactory,5000); }
+    public DhtRpcClient(SocketFactory socketFactory,int socketTimeoutMs) {
+        if (!(socketFactory instanceof javax.net.ssl.SSLSocketFactory)) throw new IllegalArgumentException("TLS socket factory required");
+        if(socketTimeoutMs<=0) throw new IllegalArgumentException("socketTimeoutMs");
+        this.socketFactory=socketFactory; this.socketTimeoutMs=socketTimeoutMs;
     }
 
 
-    public DhtRpcClient(
-            SocketFactory socketFactory
-    ) {
-
-        this.socketFactory =
-                socketFactory;
-    }
 
 
     /*
-     * Legacy API.
-     *
-     * Нужен для существующего интерфейса DhtRpc
-     * и unit-тестов без TLS identity pinning.
+     * Compatibility signatures without Contact are deliberately rejected by
+     * PeerSocketConnector before opening a socket. Only the Contact API is usable.
      */
     @Override
     public boolean ping(
@@ -81,9 +74,7 @@ public class DhtRpcClient implements DhtRpc {
                              expectedPeerNodeId
                      )) {
 
-            socket.setSoTimeout(
-                    5000
-            );
+            socket.setSoTimeout(socketTimeoutMs);
 
 
             FrameEncoder encoder =
@@ -177,9 +168,7 @@ public class DhtRpcClient implements DhtRpc {
                              expectedPeerNodeId
                      )) {
 
-            socket.setSoTimeout(
-                    5000
-            );
+            socket.setSoTimeout(socketTimeoutMs);
 
 
             FrameEncoder encoder =
@@ -193,9 +182,7 @@ public class DhtRpcClient implements DhtRpc {
 
 
             FindNodeRequest requestPayload =
-                    new FindNodeRequest(
-                            target.toHex()
-                    );
+                    new FindNodeRequest(target.toHex(), listenPort.getAsInt());
 
 
             UUID requestId =
@@ -521,9 +508,7 @@ public class DhtRpcClient implements DhtRpc {
                              expectedPeerNodeId
                      )) {
 
-            socket.setSoTimeout(
-                    5000
-            );
+            socket.setSoTimeout(socketTimeoutMs);
 
 
             FrameEncoder encoder =
@@ -571,93 +556,10 @@ public class DhtRpcClient implements DhtRpc {
     }
 
 
-    private Socket createSocket(
-            String host,
-            int port,
-            NodeId expectedPeerNodeId
-    ) throws IOException {
-
-        Socket socket =
-                socketFactory.createSocket(
-                        host,
-                        port
-                );
-
-
-        if (socket
-                instanceof SSLSocket sslSocket) {
-
-            try {
-
-                sslSocket.setEnabledProtocols(
-                        new String[]{
-                                "TLSv1.3"
-                        }
-                );
-
-
-                sslSocket.startHandshake();
-
-
-                System.out.println(
-                        "[TLS] Connected using "
-                                + sslSocket
-                                .getSession()
-                                .getProtocol()
-                );
-
-
-                NodeId actualPeerNodeId =
-                        PeerIdentityBinding
-                                .peerNodeId(
-                                        sslSocket
-                                                .getSession()
-                                );
-
-
-                System.out.println(
-                        "[TLS] Peer NodeID="
-                                + actualPeerNodeId
-                                .toHex()
-                );
-
-
-                /*
-                 * Если caller знает Contact,
-                 * TLS public key обязан соответствовать
-                 * NodeID из routing table.
-                 */
-                if (expectedPeerNodeId != null) {
-
-                    PeerIdentityBinding.verify(
-                            sslSocket.getSession(),
-                            expectedPeerNodeId
-                    );
-
-
-                    System.out.println(
-                            "[TLS] Peer identity verified: "
-                                    + expectedPeerNodeId
-                                    .toHex()
-                    );
-                }
-
-
-            } catch (Exception e) {
-
-                try {
-                    socket.close();
-                } catch (IOException ignored) {
-                }
-
-
-                throw new IOException(
-                        "Cannot verify TLS peer identity", e
-                );
-            }
-        }
-
-
-        return socket;
+    private Socket createSocket(String host, int port, NodeId expectedPeerNodeId) throws IOException {
+        return PeerSocketConnector.connect(socketFactory, host, port,
+                expectedPeerNodeId, socketTimeoutMs);
     }
+
+    @Override public boolean requiresTargetVerification() { return true; }
 }

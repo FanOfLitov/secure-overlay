@@ -1,699 +1,88 @@
 # Secure Overlay
 
-**Secure Overlay** — учебная защищённая overlay-сеть на Java с Kademlia-подобным DHT, криптографической идентичностью узлов, TLS 1.3, репликацией записей и многоузловыми защищёнными туннелями.
+Учебный проект защищённой оверлейной сети: Kademlia-подобный DHT, Ed25519-идентичность, взаимная TLS 1.3-аутентификация, подписанные адресные записи, репликация и многоузловые end-to-end туннели.
 
-Проект разработан как курсовая работа по сетевому программированию и информационной безопасности.
+## Сборка и запуск
 
-> **Статус:** основная реализация завершена. Полный regression suite и финальный acceptance-сценарий проходят успешно.
-
----
-
-## Возможности
-
-| Подсистема | Реализация |
-|---|---|
-| Transport | TCP, собственный frame protocol, ограничения размера, bounded worker queue |
-| Identity | постоянная Ed25519-идентичность |
-| NodeID | `SHA-256(identity public key)` |
-| DHT | XOR distance, 256-bit NodeID, k-buckets, LRU-подобное обновление |
-| Discovery | `PING`, `FIND_NODE`, iterative lookup |
-| Bootstrap | присоединение через seed без зависимости от него после bootstrap |
-| Storage | подписанный `NodeRecord`, TTL, sequence number, rollback protection |
-| Replication | `R = 3`, write quorum минимум `2/3` |
-| Security | TLS 1.3 + mutual authentication + peer NodeID pinning |
-| Replay protection | уникальные request/message identifiers |
-| Tunnel | многоузловой маршрут через ретрансляторы |
-| E2E protection | X25519-derived key material + AES-GCM |
-| Recovery | автоматическое переключение маршрута при отказе relay |
-| Experiments | DHT, topology comparison, failures, tunnel, serialization |
-| UI | дополнительный React/Vite dashboard для визуализации результатов |
-
----
-
-## Архитектура
-
-```text
-                    ┌─────────────────────────┐
-                    │   Application Services  │
-                    │   messages / commands   │
-                    └────────────┬────────────┘
-                                 │
-                    ┌────────────▼────────────┐
-                    │     Tunnel Layer        │
-                    │ build / relay / recover │
-                    └────────────┬────────────┘
-                                 │
-                    ┌────────────▼────────────┐
-                    │       DHT Layer         │
-                    │ FIND_NODE / STORE /     │
-                    │ FIND_VALUE / bootstrap  │
-                    └────────────┬────────────┘
-                                 │
-             ┌───────────────────▼───────────────────┐
-             │              RPC / Frames             │
-             │ PING · FIND_NODE · STORE · TUNNEL_*  │
-             └───────────────────┬───────────────────┘
-                                 │
-                    ┌────────────▼────────────┐
-                    │      TLS 1.3 / TCP      │
-                    │ mutual authentication   │
-                    └─────────────────────────┘
-
-        Identity
-        ─────────────────────────────────────────────
-        Ed25519 public key
-                 │
-                 ▼
-           SHA-256(key)
-                 │
-                 ▼
-              NodeID
-```
-
-Основные пакеты:
-
-```text
-ru.secureoverlay.secure_overlay
-├── identity       # NodeID и постоянная идентичность
-├── protocol       # frame protocol и payload codec
-├── transport      # TCP/TLS сервер и RPC clients
-├── dht
-│   ├── bootstrap
-│   ├── lookup
-│   ├── record
-│   ├── rpc
-│   └── storage
-├── security       # replay protection и TLS identity binding
-├── tunnel         # multi-hop tunnel и recovery
-└── experiment     # воспроизводимые эксперименты и метрики
-```
-
----
-
-## Основные параметры DHT
-
-В контрольных экспериментах используются одинаковые параметры для всех сравниваемых топологий:
-
-| Параметр | Значение |
-|---|---:|
-| NodeID | 256 bit |
-| Nodes | 12 |
-| `K_BUCKET_SIZE` | 3 |
-| `ALPHA` | 3 |
-| Lookup result limit | 3 |
-| Replication factor | 3 |
-| STORE quorum | 2 |
-| Lookups per scenario | 30 |
-
-`K` является ёмкостью **отдельного k-bucket**, а не всей routing table.
-
----
-
-## Node identity
-
-Узел имеет постоянную Ed25519-пару ключей.
-
-NodeID вычисляется из публичного identity key:
-
-```text
-NodeID = SHA-256(identity_public_key)
-```
-
-При защищённом RPC клиент знает ожидаемый NodeID удалённого `Contact` и проверяет соответствие:
-
-```text
-TLS certificate public key
-            │
-            ▼
-         SHA-256
-            │
-            ▼
-        peer NodeID
-            │
-            ▼
-expected NodeID == actual NodeID
-```
-
-Несоответствие приводит к отклонению соединения.
-
----
-
-## Secure NodeRecord
-
-Адрес узла публикуется не как произвольная строка, а как подписанная запись:
-
-```text
-NodeRecord {
-    nodeId,
-    identityPublicKey,
-    addresses[],
-    sequenceNumber,
-    issuedAtEpochMs,
-    expiresAtEpochMs,
-    signature
-}
-```
-
-DHT key записи вычисляется из NodeID:
-
-```text
-SHA-256("node:" || raw_NodeID)
-```
-
-Перед сохранением проверяются:
-
-- формат NodeID;
-- Ed25519 public key;
-- соответствие `NodeID ↔ public key`;
-- соответствие requested DHT key владельцу записи;
-- подпись;
-- допустимые адреса;
-- ограничение размера;
-- `issuedAt` / `expiresAt`;
-- TTL;
-- монотонность `sequenceNumber`;
-- rollback старой версии.
-
-Таким образом, корректно подписанная запись другого узла не может занять произвольный DHT key.
-
----
-
-## Репликация
-
-Для NodeRecord используется:
-
-```text
-Replication factor R = 3
-Required confirmations = 2
-```
-
-Один недоступный holder не завершает операцию немедленно — сначала выполняются попытки STORE на остальных репликах.
-
-Чтение также продолжает поиск через другие DHT contacts при недоступности одного holder.
-
----
-
-## Bootstrap без центрального узла
-
-Seed используется только для первоначального входа в overlay.
-
-После присоединения узлы получают другие DHT contacts и способны продолжать:
-
-```text
-FIND_NODE
-FIND_VALUE
-```
-
-даже после остановки bootstrap node.
-
-Это проверяется отдельным integration test с пятью узлами.
-
----
-
-## Невырожденная DHT
-
-Эксперимент автоматически проверяет, что overlay не превращается в полный каталог всех узлов.
-
-Критерий:
-
-```text
->= 80% узлов имеют меньше N - 1 routing contacts
-```
-
-В последнем контрольном прогоне:
-
-```text
-RING: 12/12 non-degenerate
-STAR: 12/12 non-degenerate
-```
-
-Для каждого контрольного lookup также сохраняются признаки:
-
-```text
-target_known_before
-intermediate_used
-rpc_count
-iterations
-```
-
-Последний acceptance-прогон:
-
-```text
-Total strict lookup observations: 120
-target_known_before violations:    0
-intermediate_used violations:      0
-```
-
-То есть контрольные цели отсутствуют у инициатора до начала поиска, а поиск действительно проходит через промежуточные DHT-узлы.
-
----
-
-## RING и STAR
-
-Две bootstrap-топологии сравниваются при **одинаковых DHT-параметрах**:
-
-```text
-N = 12
-K = 3
-ALPHA = 3
-resultLimit = 3
-```
-
-После convergence routing tables экспортируются в:
-
-```text
-experiments/routing-buckets.csv
-experiments/routing-buckets.json
-```
-
-В экспорт входят:
-
-- topology;
-- node ID;
-- bucket index;
-- bucket size;
-- contact NodeID;
-- host;
-- port.
-
----
-
-## Защищённый транспорт
-
-Межузловые соединения поддерживают TLS 1.3 с mutual authentication.
-
-Защищённые DHT RPC:
-
-```text
-PING
-FIND_NODE
-STORE
-FIND_VALUE
-```
-
-Peer identity дополнительно связывается с ожидаемым NodeID.
-
-Для проверки конфиденциальности выполнялся packet capture.
-
-В контрольном PCAP выбранные plaintext markers:
-
-```text
-SECRET-VALUE
-tls-key
-```
-
-не обнаружены.
-
----
-
-## Tunnel
-
-Проект поддерживает защищённую доставку через последовательность ретрансляторов.
-
-Пример:
-
-```text
-Initiator
-    │
-    ▼
- Relay 1
-    │
-    ▼
- Relay 2
-    │
-    ▼
-Destination
-```
-
-Tunnel layer включает:
-
-- уникальный tunnel identifier;
-- фиксированный route;
-- несколько relay;
-- encrypted tunnel payload;
-- delivery acknowledgement;
-- состояние туннеля;
-- обработку отказов;
-- резервный маршрут.
-
-В эксперименте выполняются:
-
-```text
-30 normal deliveries
-5 relay-failure scenarios
-```
-
-Последний контрольный прогон:
-
-```text
-Delivered: 35/35
-```
-
-При отказе активного relay выполняется восстановление маршрута без прямой отправки сообщения получателю.
-
----
-
-## Frame protocol
-
-Протокол использует бинарный frame header и payload.
-
-Основные frame types:
-
-| Code | Frame |
-|---:|---|
-| 1 | `PING` |
-| 2 | `PONG` |
-| 3 | `FIND_NODE_REQUEST` |
-| 4 | `FIND_NODE_RESPONSE` |
-| 5 | `STORE_REQUEST` |
-| 6 | `STORE_RESPONSE` |
-| 7 | `FIND_VALUE_REQUEST` |
-| 8 | `FIND_VALUE_RESPONSE` |
-| 9 | `TUNNEL_BUILD` |
-| 10 | `TUNNEL_BUILD_OK` |
-| 11 | `TUNNEL_BUILD_FAIL` |
-| 12 | `TUNNEL_DATA` |
-| 13 | `TUNNEL_ACK` |
-| 14 | `TUNNEL_CLOSE` |
-| 15 | `APP_MESSAGE` |
-| 16 | `APP_ACK` |
-| 17 | `ERROR` |
-
-Frame header:
-
-```text
-24 bytes
-```
-
-Максимальный payload:
-
-```text
-65536 bytes
-```
-
----
-
-## JSON vs binary serialization
-
-Для одинаковых логических сообщений выполнено воспроизводимое сравнение JSON и length-prefixed binary.
-
-Последний контрольный результат:
-
-| Message | JSON | Binary |
-|---|---:|---:|
-| FIND_VALUE_REQUEST | 74 B | 68 B |
-| NODE_RECORD | 416 B | 308 B |
-
-Дополнительно измеряются encode/decode timings.
-
-Полный отчёт:
-
-```text
-SERIALIZATION_COMPARISON.md
-experiments/serialization-benchmark.csv
-```
-
-Запуск:
-
-```bash
-./gradlew runSerializationBenchmark
-```
-
----
-
-## Требования
-
-Рекомендуемая среда:
-
-```text
-Java:        21
-Gradle:      wrapper included
-Spring Boot: 4.1.1
-OS:          Linux / Ubuntu recommended
-```
-
-Проверить Java:
-
-```bash
-java -version
-```
-
----
-
-## Сборка
-
-Клонирование:
-
-```bash
-git clone <repository-url>
-cd secure-overlay
-```
-
-Полная сборка и тестирование:
+Требуется JDK 21, Gradle Wrapper из репозитория и Python 3. Для графиков нужен Matplotlib, для нового pcap — Linux, tcpdump и доступ sudo. Команды выполняются из корня проекта.
 
 ```bash
 ./gradlew clean test
+bash scripts/review-acceptance.sh
 ```
 
----
+Первая команда запускает все тесты. Вторая повторяет конкретные сетевые проверки и проверяет XML-отчёты на наличие, выполнение и успешность каждого теста. Она не является доказательством выполнения всей курсовой работы.
 
-## Запуск узла
-
-Пример server node:
+Запуск сервера:
 
 ```bash
-./gradlew bootRun --args='--overlay.mode=server --overlay.port=9001'
+./gradlew bootRun --args='--overlay.mode=server --overlay.port=9001 --overlay.state-directory=data/node-9001'
 ```
 
-Пример client node:
+Из строки `[NODE] listening identity=...` скопируйте полный NodeID. В другом терминале задайте его вместо `NODE_ID`:
 
 ```bash
-./gradlew bootRun --args='--overlay.mode=client --overlay.host=127.0.0.1 --overlay.port=9001'
+./gradlew bootRun --args='--overlay.mode=client --overlay.port=9002 --overlay.peer-port=9001 --overlay.host=127.0.0.1 --overlay.peer-node-id=NODE_ID --overlay.state-directory=data/node-9002'
 ```
 
----
+Клиент выполняет аутентифицированный PING/PONG. Обычный TCP и вызов без ожидаемого NodeID не допускаются. Для присоединения нового сервера укажите `--overlay.peer-node-id`, `--overlay.peer-port`, `--overlay.host`.
 
-## Тестирование
+## Архитектура и конфигурация
 
-Все тесты:
+`OverlayNode` — единый тип узла для CLI, интеграционных тестов и экспериментальных стендов. Каждый экземпляр имеет собственную долговременную identity, TLS context, таблицу маршрутизации, хранилище, сервер, DHT- и tunnel-клиенты. Хранилище NodeRecord и история сообщений принадлежат узлу, а не отдельному соединению.
 
-```bash
-./gradlew clean test
-```
+| Параметр `overlay.*` | По умолчанию | Назначение |
+|---|---:|---|
+| `node-id-bits` | 256 | Фиксированный размер SHA-256 NodeID; иные значения отклоняются |
+| `k-bucket-size` | 3 | Ёмкость отдельного bucket |
+| `alpha` | 3 | Параллелизм lookup |
+| `result-limit` | 3 | Лимит возвращаемых/исходных контактов; не меньше R |
+| `replication-factor` | 3 | Число выбранных хранителей |
+| `tunnel-relays` | 2 | Число relay в маршруте отправителя |
+| `socket-timeout-ms` | 5000 | Connect/read/handshake timeout |
+| `record-ttl-ms` | 300000 | TTL публикуемой NodeRecord (120000–300000) |
+| `replay-ttl-ms` | 300000 | Время защиты внешних request UUID |
+| `worker-threads` | 4 | Рабочие потоки сервера |
+| `queue-capacity` | 64 | Ёмкость очереди соединений |
+| `state-directory` | `data/node-PORT` | Отдельный каталог состояния identity и локального журнала |
 
-Некоторые ключевые integration/regression tests:
+## Механизмы защиты
 
-```text
-FrameTypeTest
-BoundedExecutorTest
-RoutingTableTest
-RoutingTableUpdaterTest
-IterativeNodeLookupTest
-FiveNodeBootstrapIntegrationTest
-BootstrapSeedFailureIntegrationTest
-NodeRecordValidatorTest
-NodeRecordStoreTest
-NodeRecordSecurityIntegrationTest
-NodeRecordReplicationIntegrationTest
-PeerIdentityBindingTest
-TlsDhtIntegrationTest
-MultiHopTunnelIntegrationTest
-TunnelRecoveryIntegrationTest
-```
+- NodeID = SHA-256 от X.509 encoding публичного Ed25519 identity key.
+- TLS 1.3 mTLS; клиент сверяет ожидаемый NodeID с сертификатом, сервер сверяет защищённый identity preface с TLS-сертификатами обеих сторон. Непривязанные адресные RPC отвергаются.
+- FIND_NODE использует адресные подсказки промежуточных узлов. Найденная цель считается подтверждённой только после собственного pinned PING по TLS.
+- NodeRecord подписывается владельцем, хранится под SHA-256(`node:` || raw NodeID), проверяется по подписи, ключу, адресу, TTL и версии. Legacy STORE произвольной строки не входит в действующий сетевой протокол.
+- Отправитель и получатель подписывают параметры X25519 handshake (идентификатор туннеля, identity, маршрут и эфемерные ключи). Relay не может подменить эфемерный ключ получателя без обнаружения.
+- AES-GCM защищает тело сообщения, включая его UUID; история дедуплицируется по identity отправителя и UUID сообщения. Повтор через новый TCP или новый туннель не выполняет действие повторно. ACK аутентифицируется отдельным производным MAC-ключом.
 
----
-
-## Эксперименты DHT
-
-Запуск:
+## Эксперименты
 
 ```bash
 ./gradlew runExperiment
-```
-
-Результаты:
-
-```text
-experiments/lookup-results.csv
-experiments/routing-buckets.csv
-experiments/routing-buckets.json
-```
-
-CSV lookup содержит:
-
-```text
-topology
-scenario
-run
-source_node_id
-target_node_id
-target_known_before
-intermediate_used
-success
-latency_ms
-rpc_count
-iterations
-```
-
----
-
-## Tunnel experiment
-
-```bash
+./gradlew runConvergenceExperiment
 ./gradlew runTunnelExperiment
+./gradlew runPropertyExperiments
+./gradlew runSerializationBenchmark
 ```
 
-Результат:
+DHT-стенд: 12 полноценных TLS-узлов, RING и STAR, одинаковые K/ALPHA/resultLimit. CSV сохраняет реальные промежуточные NodeID, проверку цели и факт отсутствия цели до поиска. Сходимость измеряется на пяти независимых запусках каждой топологии: два последовательных раунда с >=95% успешных поисков и изменением суммы контактов <=10%. Неуспешный прогон не выдаётся за успешный.
 
-```text
-experiments/tunnel-results.csv
-```
+`runPropertyExperiments` выполняет пять отказов реального хранителя и серию по 30 сообщений через один туннель с двумя и тремя relay. Две конфигурации лежат в `config/extension-*.properties`; переключается число relay, а не код. Стенд использует заданный маршрут, не оптимизатор рейтинга.
 
-Метрики включают:
-
-- tunnel build time;
-- end-to-end latency;
-- recovery time;
-- delivery status.
-
----
-
-## Графики
-
-Генерация графиков:
+Полная проверка с новым pcap и проверкой сырых результатов:
 
 ```bash
-python3 scripts/plot_experiments.py
+bash scripts/final-acceptance.sh
 ```
 
-или при использовании virtual environment:
+Команда завершается только при выполнении проверяемых условий; при несходимости или ошибке измерения она останавливается. Свежий pcap снимается с реального TLS STORE/FIND_VALUE на порту 9901. Результаты: `experiments/*.csv`, `routing-buckets.json`, `tls-check.pcap`, `run-manifest.json`, `plots/`. Локальные журналы стендов и приватные identity keys отделены от репозитория. При необходимости передаются только публичные `stand-evidence` и данные экспериментов, не `node-state`.
 
-```bash
-.venv/bin/python scripts/plot_experiments.py
-```
+**Важно:** файлы результатов, созданные до миграции на защищённый узел, являются историческими. Для отчёта после изменения протокола требуется новый прогон; прежний успешный вывод не подтверждает текущую версию.
 
-Результаты:
+## Документы
 
-```text
-experiments/plots/
-```
-
----
-
-## Финальная приёмка
-
-Главная команда для воспроизведения проверки проекта:
-
-```bash
-./scripts/final-acceptance.sh
-```
-
-Она выполняет:
-
-1. полный `clean test`;
-2. критические security/DHT/tunnel tests;
-3. DHT scaling experiment;
-4. проверку strict lookup preconditions;
-5. tunnel experiment;
-6. JSON/binary benchmark;
-7. генерацию графиков;
-8. PCAP plaintext-marker check;
-9. создание reproducibility manifest.
-
-Успешное завершение:
-
-```text
-FINAL ACCEPTANCE SUCCESSFUL
-```
-
-Manifest создаётся в:
-
-```text
-experiments/run-manifest.json
-```
-
----
-
-## Экспериментальные артефакты
-
-```text
-experiments/
-├── lookup-results.csv
-├── routing-buckets.csv
-├── routing-buckets.json
-├── tunnel-results.csv
-├── serialization-benchmark.csv
-├── tls-check.pcap
-├── plots/
-└── run-manifest.json          # generated by final acceptance
-```
-
-Raw CSV/JSON хранят исходные данные отдельно от скрипта построения графиков.
-
----
-
-## Дополнительная документация
-
-Подробности находятся в:
-
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — архитектура;
-- [`PROTOCOL.md`](PROTOCOL.md) — сетевой протокол;
-- [`USERGUIDE.md`](USERGUIDE.md) — руководство пользователя;
-- [`SERIALIZATION_COMPARISON.md`](SERIALIZATION_COMPARISON.md) — сравнение сериализации.
-
----
-
-## Dashboard
-
-В каталоге `frontend/` находится дополнительный web dashboard на React/Vite для просмотра результатов экспериментов.
-
-Данные синхронизируются из экспериментальных CSV.
-
-При наличии Node.js:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Dashboard является дополнительным интерфейсом и не заменяет raw experimental data.
-
----
+[ARCHITECTURE.md](ARCHITECTURE.md) · [PROTOCOL.md](PROTOCOL.md) · [USERGUIDE.md](USERGUIDE.md) · [ACCEPTANCE_EVIDENCE.md](ACCEPTANCE_EVIDENCE.md) · [SERIALIZATION_COMPARISON.md](SERIALIZATION_COMPARISON.md)
 
 ## Ограничения
 
-Secure Overlay является учебно-исследовательским проектом.
-
-Он демонстрирует:
-
-- overlay networking;
-- Kademlia-подобную маршрутизацию;
-- криптографическую identity binding;
-- TLS-защиту;
-- DHT replication;
-- multi-hop tunneling;
-- failure injection;
-- воспроизводимые эксперименты.
-
-Проект **не позиционируется как production VPN, Tor replacement или готовое промышленное средство защиты информации**.
-
----
-
-## Краткое воспроизведение
-
-```bash
-./gradlew clean test
-./gradlew runExperiment
-./gradlew runTunnelExperiment
-./gradlew runSerializationBenchmark
-./scripts/final-acceptance.sh
-```
-
-Если последняя команда завершается сообщением:
-
-```text
-FINAL ACCEPTANCE SUCCESSFUL
-```
-
-контрольный набор проекта пройден.
+Учебный стенд, не production VPN. Состояние записей и история сообщений сохраняются между соединениями в рамках жизни процесса, но не гарантируются после перезапуска узла. Используются открытые локальные адресные подсказки и статически заданные маршруты; атаки Sybil/Eclipse, анонимность, динамический выбор маршрутов и ограниченный underlay не заявляются. Отдельный AliasRecord не реализован и E3-8 не заявляется. История и число туннелей ограничены; при исчерпании ёмкости требуется политика обслуживания. Отчёт, презентация и чистая репетиция сдачи относятся к следующим этапам приёмки.

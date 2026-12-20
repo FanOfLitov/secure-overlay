@@ -114,9 +114,7 @@ public class TunnelExperimentRunner {
 
 
             TunnelClient client =
-                    new TunnelClient(
-                            new TunnelRpcClient()
-                    );
+                    env.initiator.tunnels();
 
 
             TunnelBuildMetric buildMetric =
@@ -184,9 +182,7 @@ public class TunnelExperimentRunner {
 
 
             TunnelClient baseClient =
-                    new TunnelClient(
-                            new TunnelRpcClient()
-                    );
+                    env.initiator.tunnels();
 
 
             ResilientTunnelClient client =
@@ -284,100 +280,9 @@ public class TunnelExperimentRunner {
     }
 
 
-    private ExperimentEnvironment createEnvironment(
-            int basePort
-    ) {
-
-        Contact relay1 =
-                contact(
-                        nodeId(
-                                basePort + 1
-                        ),
-                        basePort + 1
-                );
-
-        Contact relay2 =
-                contact(
-                        nodeId(
-                                basePort + 2
-                        ),
-                        basePort + 2
-                );
-
-        Contact relay3 =
-                contact(
-                        nodeId(
-                                basePort + 3
-                        ),
-                        basePort + 3
-                );
-
-        Contact relay4 =
-                contact(
-                        nodeId(
-                                basePort + 4
-                        ),
-                        basePort + 4
-                );
-
-        Contact destination =
-                contact(
-                        nodeId(
-                                basePort + 5
-                        ),
-                        basePort + 5
-                );
-
-
-        return new ExperimentEnvironment(
-                relay1,
-                relay2,
-                relay3,
-                relay4,
-                destination
-        );
+    private ExperimentEnvironment createEnvironment(int basePort) {
+        return new ExperimentEnvironment(basePort);
     }
-
-
-    private static Contact contact(
-            NodeId nodeId,
-            int port
-    ) {
-
-        return new Contact(
-                nodeId,
-                "127.0.0.1",
-                port,
-                Instant.now()
-        );
-    }
-
-
-    private static NodeId nodeId(
-            int value
-    ) {
-
-        byte[] bytes =
-                new byte[
-                        NodeId.LENGTH_BYTES
-                        ];
-
-
-        bytes[30] =
-                (byte)
-                        (
-                                value >>> 8
-                        );
-
-        bytes[31] =
-                (byte) value;
-
-
-        return new NodeId(
-                bytes
-        );
-    }
-
 
     private static void printSummary(
             List<TunnelMetric> metrics
@@ -545,196 +450,27 @@ public class TunnelExperimentRunner {
      * Вспомогательный класс одного
      * экспериментального стенда.
      */
-    private static class ExperimentEnvironment
-            implements AutoCloseable {
-
-        private final Contact relay1;
-        private final Contact relay2;
-        private final Contact relay3;
-        private final Contact relay4;
-        private final Contact destination;
-
-        private final TcpServer relay1Server;
-        private final TcpServer relay2Server;
-        private final TcpServer relay3Server;
-        private final TcpServer relay4Server;
-        private final TcpServer destinationServer;
-
-        private final List<Thread>
-                threads =
-                new ArrayList<>();
-
-
-        ExperimentEnvironment(
-                Contact relay1,
-                Contact relay2,
-                Contact relay3,
-                Contact relay4,
-                Contact destination
-        ) {
-
-            this.relay1 =
-                    relay1;
-
-            this.relay2 =
-                    relay2;
-
-            this.relay3 =
-                    relay3;
-
-            this.relay4 =
-                    relay4;
-
-            this.destination =
-                    destination;
-
-
-            relay1Server =
-                    server(
-                            relay1
-                    );
-
-            relay2Server =
-                    server(
-                            relay2
-                    );
-
-            relay3Server =
-                    server(
-                            relay3
-                    );
-
-            relay4Server =
-                    server(
-                            relay4
-                    );
-
-            destinationServer =
-                    server(
-                            destination
-                    );
-        }
-
-
-        void start()
-                throws InterruptedException {
-
-            threads.add(
-                    startServer(
-                            relay1Server
-                    )
-            );
-
-            threads.add(
-                    startServer(
-                            relay2Server
-                    )
-            );
-
-            threads.add(
-                    startServer(
-                            relay3Server
-                    )
-            );
-
-            threads.add(
-                    startServer(
-                            relay4Server
-                    )
-            );
-
-            threads.add(
-                    startServer(
-                            destinationServer
-                    )
-            );
-
-
-            Thread.sleep(
-                    250
-            );
-        }
-
-
-        List<Contact> primaryRoute() {
-
-            return List.of(
-                    relay1,
-                    relay2,
-                    destination
-            );
-        }
-
-
-        List<Contact> backupRoute() {
-
-            return List.of(
-                    relay3,
-                    relay4,
-                    destination
-            );
-        }
-
-
-        TcpServer primaryRelay2() {
-
-            return relay2Server;
-        }
-
-
-        @Override
-        public void close() {
-
-            relay1Server.stop();
-            relay2Server.stop();
-            relay3Server.stop();
-            relay4Server.stop();
-            destinationServer.stop();
-
-
-            for (Thread thread : threads) {
-
-                try {
-
-                    thread.join(
-                            1000
-                    );
-
-                } catch (InterruptedException e) {
-
-                    Thread.currentThread()
-                            .interrupt();
+    private static class ExperimentEnvironment implements AutoCloseable {
+        private final ru.secureoverlay.secure_overlay.node.OverlayNode initiator;
+        private final List<ru.secureoverlay.secure_overlay.node.OverlayNode> nodes;
+        ExperimentEnvironment(int basePort) {
+            try {
+                var root=java.nio.file.Path.of("experiments","node-state");
+                java.nio.file.Files.createDirectories(root);
+                var state=java.nio.file.Files.createTempDirectory(root,"tunnel-");
+                nodes=new ArrayList<>();
+                for(int i=0;i<6;i++) {
+                    var config=new ru.secureoverlay.secure_overlay.config.OverlayProperties();
+                    config.setPort(basePort+i);
+                    nodes.add(new ru.secureoverlay.secure_overlay.node.OverlayNode(config,state.resolve("node-"+i)));
                 }
-            }
+                initiator=nodes.get(0);
+            } catch(java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
         }
-
-
-        private static TcpServer server(
-                Contact contact
-        ) {
-
-            return new TcpServer(
-                    contact.port(),
-                    new RoutingTable(
-                            contact.nodeId(),
-                            3
-                    )
-            );
-        }
-
-
-        private static Thread startServer(
-                TcpServer server
-        ) {
-
-            Thread thread =
-                    new Thread(
-                            server::start
-                    );
-
-            thread.start();
-
-            return thread;
-        }
+        void start() throws java.io.IOException { for(var node:nodes) node.start(); }
+        List<Contact> primaryRoute() { return List.of(nodes.get(1).contact(),nodes.get(2).contact(),nodes.get(5).contact()); }
+        List<Contact> backupRoute() { return List.of(nodes.get(3).contact(),nodes.get(4).contact(),nodes.get(5).contact()); }
+        TcpServer primaryRelay2() { return nodes.get(2).server(); }
+        @Override public void close() { for(var node:nodes) node.close(); }
     }
 }

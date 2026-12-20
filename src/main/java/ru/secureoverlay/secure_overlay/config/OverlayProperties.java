@@ -14,6 +14,18 @@ public class OverlayProperties {
     private int kBucketSize = 3;
 
     private int alpha = 3;
+    private int resultLimit = 3;
+    private int workerThreads = 4;
+    private int queueCapacity = 64;
+    private String stateDirectory = "";
+    public int getResultLimit() { return resultLimit; }
+    public void setResultLimit(int value) { resultLimit = value; }
+    public int getWorkerThreads() { return workerThreads; }
+    public void setWorkerThreads(int value) { workerThreads = value; }
+    public int getQueueCapacity() { return queueCapacity; }
+    public void setQueueCapacity(int value) { queueCapacity = value; }
+    public String getStateDirectory() { return stateDirectory; }
+    public void setStateDirectory(String value) { stateDirectory = value; }
 
     private int replicationFactor = 3;
 
